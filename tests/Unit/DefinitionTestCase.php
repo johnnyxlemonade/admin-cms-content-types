@@ -16,23 +16,45 @@ use Lemonade\Framework\Validation\Rule\RuleRegistry;
 use Lemonade\Framework\Validation\ValidationRuleResolver;
 use PHPUnit\Framework\TestCase;
 
+/**
+ * Supplies the registered field types and real validation infrastructure
+ */
 abstract class DefinitionTestCase extends TestCase
 {
+    /**
+     * Composes definition validation from the registered field types
+     */
     protected function validation(): DefinitionValidation
+    {
+        return new DefinitionValidation($this->types(), $this->fieldValidation());
+    }
+
+    /**
+     * Creates field validation with untranslated message keys
+     */
+    protected function fieldValidation(): FieldValidation
     {
         $translator = self::createStub(TranslatorInterface::class);
         $translator->method('get')->willReturnArgument(0);
         $container = new Container();
         $container->freeze();
 
-        return new DefinitionValidation($this->types(), new FieldValidation(new FormValidation($translator, new ValidationRuleResolver(new RuleRegistry(), $container)), new Slugger(), $translator));
+        return new FieldValidation(
+            new FormValidation($translator, new ValidationRuleResolver(new RuleRegistry(), $container)),
+            new Slugger(),
+            $translator,
+        );
     }
 
+    /**
+     * Resolves the actual field type registry through package composition
+     */
     protected function types(): FieldTypeRegistry
     {
         $container = new Container();
         (new CmsContentTypesServiceProvider())->register($container);
         $container->freeze();
+
         return $container->get(FieldTypeRegistry::class);
     }
 }
