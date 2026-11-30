@@ -30,6 +30,7 @@ final readonly class PublishedRecordCriteria
      * @param list<string> $searchFields
      * @param list<string> $searchRelations
      * @param array<string,list<PublishedRecordRangeBound>> $ranges
+     * @param list<int>|null $recordIds
      */
     public function __construct(
         private array $filters = [],
@@ -44,7 +45,14 @@ final readonly class PublishedRecordCriteria
         private int $page = 1,
         private int $perPage = 25,
         private ?string $tag = null,
-    ) {}
+        private ?array $recordIds = null,
+    ) {
+        foreach ($recordIds ?? [] as $id) {
+            if (!is_int($id) || $id < 1) {
+                throw new \InvalidArgumentException('Record identifiers must be positive integers.');
+            }
+        }
+    }
 
     /**
      * Returns exact scalar filters indexed by field code
@@ -144,6 +152,12 @@ final readonly class PublishedRecordCriteria
     public function getPerPage(): int
     {
         return $this->perPage;
+    }
+
+    /** @return list<int>|null */
+    public function getRecordIds(): ?array
+    {
+        return $this->recordIds;
     }
 
     /**

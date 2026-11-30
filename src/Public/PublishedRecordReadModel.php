@@ -104,6 +104,7 @@ final readonly class PublishedRecordReadModel
      * @param list<string> $searchFields Text field codes searched together with the title
      * @param list<string> $searchRelations Relation field codes whose visible target titles are searched
      * @param array<string,array{from?:string,to?:string}> $ranges Numeric, date or publication time bounds
+     * @param list<int>|null $recordIds Restricts the result to these IDs, including an empty result for an empty list
      */
     public function collection(
         string $typeCode,
@@ -121,6 +122,7 @@ final readonly class PublishedRecordReadModel
         string $sortDirection = 'desc',
         array $relationPresence = [],
         ?PublishedRecordProjection $projection = null,
+        ?array $recordIds = null,
     ): PublishedRecordCollection {
         return $this->selector->collection(
             typeCode: $typeCode,
@@ -138,6 +140,7 @@ final readonly class PublishedRecordReadModel
                 page: $page,
                 perPage: $perPage,
                 tag: $tag,
+                recordIds: $recordIds,
             ),
             projection: $projection,
         );
@@ -200,6 +203,7 @@ final readonly class PublishedRecordReadModel
      * @param array<string,int|list<int>> $relations Relation field codes and target record IDs
      * @param array<string,bool> $relationPresence Relation fields that must contain or lack a target
      * @param array<string,array{from?:string,to?:string}> $ranges Numeric, date or publication time bounds
+     * @param list<int>|null $recordIds Restricts the result to these IDs, including an empty result for an empty list
      * @return list<int>
      */
     public function selectIds(
@@ -212,6 +216,7 @@ final readonly class PublishedRecordReadModel
         ?string $sortBy = null,
         string $sortDirection = 'desc',
         ?int $limit = null,
+        ?array $recordIds = null,
     ): array {
         return $this->selector->selectIds(
             typeCode: $typeCode,
@@ -223,6 +228,7 @@ final readonly class PublishedRecordReadModel
                 ranges: PublishedRecordRangeBound::fromRanges($ranges),
                 sortBy: $sortBy,
                 sortDirection: $sortDirection,
+                recordIds: $recordIds,
             ),
             limit: $limit,
         );

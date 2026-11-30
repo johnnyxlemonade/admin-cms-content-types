@@ -17,11 +17,15 @@ namespace Lemonade\Cms\ContentTypes\Record;
 use Closure;
 use Lemonade\Framework\Cache\CacheManager;
 use Lemonade\Framework\Cache\Config\CacheConfig;
+use Lemonade\Framework\Cache\Exception\CacheStorageException;
 use Lemonade\Framework\Cache\Store\FileCacheItemPool;
 use Lemonade\Framework\Core\Context\ApplicationContext;
+use Lemonade\Framework\Core\Diagnostics\ExceptionLogger;
 use Lemonade\Framework\Database\Database;
 use Lemonade\Framework\Filesystem\Contract\LockManagerInterface;
+use Lemonade\Framework\Filesystem\Exception\FilesystemException;
 use RuntimeException;
+use Throwable;
 
 /**
  * Shares definition metadata across requests in the installation's file cache
@@ -33,7 +37,9 @@ use RuntimeException;
  */
 final readonly class ContentTypeDefinitionCache
 {
-    private const string KEY = 'cms.content-types.catalog.v1';
+    private const string KEY = 'cms.content-types.catalog.v2';
+
+    private const string LOG_SOURCE = 'cms.content-types.catalog';
 
     private string $lockFile;
 
@@ -43,6 +49,7 @@ final readonly class ContentTypeDefinitionCache
         private Database $database,
         private LockManagerInterface $locks,
         ApplicationContext $context,
+        private ?ExceptionLogger $logger = null,
     ) {
         $this->lockFile = $context->resolveWritablePath('locks/content-type-definitions.lock');
     }
@@ -59,24 +66,60 @@ final readonly class ContentTypeDefinitionCache
             return $load();
         }
 
-        /** @var StoredCatalog|null $catalog */
-        $catalog = $this->cache->get(self::KEY);
-        if ($catalog !== null) {
-            return $catalog;
+        try {
+            /** @var array{version:string,catalog:StoredCatalog}|null $stored */
+            $stored = $this->cache->get(self::KEY);
+            if ($stored !== null && $stored['version'] === $this->version()) {
+                return $stored['catalog'];
+            }
+
+            return $this->locks->lock($this->lockFile, function () use ($load): array {
+                return $this->database->transaction(function () use ($load): array {
+                    $version = $this->version();
+                    /** @var array{version:string,catalog:StoredCatalog}|null $stored */
+                    $stored = $this->cache->get(self::KEY);
+                    if ($stored !== null && $stored['version'] === $version) {
+                        return $stored['catalog'];
+                    }
+
+                    $catalog = $load();
+                    $packed = [
+                        'modules' => $catalog['modules'],
+                        'fields' => array_map(self::packFields(...), $catalog['fields']),
+                    ];
+                    try {
+                        if (!$this->cache->put(
+                            self::KEY,
+                            ['version' => $version, 'catalog' => $packed],
+                            $this->config->fileStore()->ttl,
+                        )) {
+                            throw new CacheStorageException('Could not cache Content Type definitions.');
+                        }
+                    } catch (CacheStorageException $exception) {
+                        $this->logger?->log($exception, self::LOG_SOURCE);
+                    }
+
+                    return $packed;
+                });
+            });
+        } catch (CacheStorageException | FilesystemException $exception) {
+            $this->logger?->log($exception, self::LOG_SOURCE);
+
+            return $this->database->transaction($load);
         }
+    }
 
-        return $this->locks->lock($this->lockFile, fn(): array => $this->cache->remember(
-            self::KEY,
-            $this->config->fileStore()->ttl,
-            function () use ($load): array {
-                $catalog = $this->database->transaction($load);
+    /**
+     * Identifies the committed definitions even if the previous invalidation failed
+     */
+    private function version(): string
+    {
+        $revisions = $this->database->table('cms_content_type')
+            ->select(['id', 'revision'])
+            ->orderBy('id', 'ASC')
+            ->getArray();
 
-                return [
-                    'modules' => $catalog['modules'],
-                    'fields' => array_map(self::packFields(...), $catalog['fields']),
-                ];
-            },
-        ));
+        return hash('sha256', serialize($revisions));
     }
 
     /**
@@ -115,11 +158,15 @@ final readonly class ContentTypeDefinitionCache
             return;
         }
         $this->database->afterCommit(function (): void {
-            $this->locks->lock($this->lockFile, function (): void {
-                if (!$this->cache->forget(self::KEY)) {
-                    throw new RuntimeException('Could not invalidate Content Type definitions.');
-                }
-            });
+            try {
+                $this->locks->lock($this->lockFile, function (): void {
+                    if (!$this->cache->forget(self::KEY)) {
+                        throw new RuntimeException('Could not delete the cached Content Type definitions.');
+                    }
+                });
+            } catch (Throwable $exception) {
+                $this->logger?->log($exception, self::LOG_SOURCE . '.invalidate');
+            }
         });
     }
 }

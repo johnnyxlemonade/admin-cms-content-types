@@ -139,6 +139,7 @@ final class PublishedRecordSelector
         }
 
         $type = $this->catalog->getType($typeCode);
+        $fields = $projection === null ? null : $this->hydrator->projectionFields($type, $projection);
         $sortColumn = $this->resolveSortExpression($this->catalog->getFieldsByCode($type), $criteria->getSortBy());
         $direction = $this->sortDirection($criteria);
         $query = $this->listingQuery($type, $locale, $criteria);
@@ -153,7 +154,7 @@ final class PublishedRecordSelector
         }
 
         $query = $this->applySorting($query, $criteria, $sortColumn, $direction)->orderBy('a.id', 'DESC');
-        $items = $this->hydrateListing($query->limit($perPage, ($page - 1) * $perPage), $type, $locale, $projection);
+        $items = $this->hydrateListing($query->limit($perPage, ($page - 1) * $perPage), $type, $locale, $fields, $projection?->includesThumbnail() ?? false);
 
         return new PublishedRecordCollection($items, $total, $page, $perPage);
     }
@@ -177,6 +178,7 @@ final class PublishedRecordSelector
             return [];
         }
         $type = $this->catalog->getType($typeCode);
+        $fields = $projection === null ? null : $this->hydrator->projectionFields($type, $projection);
         $query = $this->listingQuery($type, $locale, $criteria);
         if ($query === null) {
             return [];
@@ -185,7 +187,7 @@ final class PublishedRecordSelector
             $query = $query->limit($limit);
         }
 
-        return $this->hydrateListing($query->orderBy('t.published_at', 'DESC')->orderBy('a.id', 'DESC'), $type, $locale, $projection);
+        return $this->hydrateListing($query->orderBy('t.published_at', 'DESC')->orderBy('a.id', 'DESC'), $type, $locale, $fields, $projection?->includesThumbnail() ?? false);
     }
 
     /**
@@ -278,7 +280,8 @@ final class PublishedRecordSelector
         $this->validateSearchFields($fields, $criteria);
         $this->validateRanges($fields, $criteria);
 
-        if (!$type->enabled() || $language === null) {
+        $recordIds = $criteria->getRecordIds();
+        if (!$type->enabled() || $language === null || $recordIds === []) {
             return null;
         }
 
@@ -287,6 +290,9 @@ final class PublishedRecordSelector
         }
 
         $query = $this->publishedQuery($type, $language, $criteria->getTag());
+        if ($recordIds !== null) {
+            $query = $query->whereIn('a.id', $recordIds);
+        }
         $query = $this->applyScalarFilters($query, $fields, $criteria);
         $query = $this->applyRelationFilters($query, $fields, $criteria, $language);
 
@@ -327,11 +333,15 @@ final class PublishedRecordSelector
         $direction = $this->sortDirection($criteria);
         $sortColumn = $this->resolveSortExpression($fields, $criteria->getSortBy());
 
-        if (!$type->enabled() || $language === null) {
+        $recordIds = $criteria->getRecordIds();
+        if (!$type->enabled() || $language === null || $recordIds === []) {
             return [];
         }
 
         $query = $this->publishedScope($type, $language)->select(['a.id']);
+        if ($recordIds !== null) {
+            $query = $query->whereIn('a.id', $recordIds);
+        }
         $query = $this->applyScalarFilters($query, $fields, $criteria);
         $query = $this->applyRelationFilters($query, $fields, $criteria, $language);
 
@@ -390,7 +400,7 @@ final class PublishedRecordSelector
                     throw new InvalidArgumentException('Record identifiers must be positive integers.');
                 }
 
-                if ($this->hydrator->getHydratedRecord($type->id(), $language, $recordId) === null) {
+                if ($this->hydrator->getHydratedRecord($type->id(), $language, $recordId, $locale->getDefaultLocale()) === null) {
                     $missingIdsByType[$type->id()][] = $recordId;
                 }
             }
@@ -404,7 +414,7 @@ final class PublishedRecordSelector
         foreach ($recordIdsByType as $typeCode => $recordIds) {
             $type = $this->catalog->getType($typeCode);
             foreach (array_values(array_unique($recordIds)) as $recordId) {
-                $record = $this->hydrator->getHydratedRecord($type->id(), $language, $recordId);
+                $record = $this->hydrator->getHydratedRecord($type->id(), $language, $recordId, $locale->getDefaultLocale());
 
                 if ($record !== null) {
                     $result[$typeCode][] = $record;
@@ -437,6 +447,7 @@ final class PublishedRecordSelector
         }
 
         $type = $this->catalog->getType($typeCode);
+        $fields = $projection === null ? null : $this->hydrator->projectionFields($type, $projection);
         $language = $locale->getLocale();
 
         if (!$type->enabled() || $language === null || ($tag !== null && !$type->tagsEnabled())) {
@@ -449,7 +460,7 @@ final class PublishedRecordSelector
             ->orderBy('a.id', 'DESC')
             ->limit($limit);
 
-        return $this->hydrateListing($query, $type, $locale, $projection);
+        return $this->hydrateListing($query, $type, $locale, $fields, $projection?->includesThumbnail() ?? false);
     }
 
     /**
@@ -619,7 +630,7 @@ final class PublishedRecordSelector
         $visibleIds = [];
         $uncheckedIds = [];
         foreach ($recordIds as $recordId) {
-            if (isset($this->visibleIds[$type->id()][$language][$recordId]) || $this->hydrator->getHydratedRecord($type->id(), $language, $recordId) !== null) {
+            if (isset($this->visibleIds[$type->id()][$language][$recordId]) || $this->hydrator->hasHydratedRecord($type->id(), $language, $recordId)) {
                 $visibleIds[] = $recordId;
             } else {
                 $uncheckedIds[] = $recordId;
@@ -654,7 +665,7 @@ final class PublishedRecordSelector
         $language = $locale->getLocale() ?? throw new \LogicException('Missing public locale.');
         $missingIds = array_values(array_filter(
             $ids,
-            fn(int $id): bool => $this->hydrator->getHydratedRecord($type->id(), $language, $id) === null,
+            fn(int $id): bool => $this->hydrator->getHydratedRecord($type->id(), $language, $id, $locale->getDefaultLocale()) === null,
         ));
 
         if ($missingIds !== []) {
@@ -664,7 +675,7 @@ final class PublishedRecordSelector
 
         $records = [];
         foreach ($ids as $id) {
-            $record = $this->hydrator->getHydratedRecord($type->id(), $language, $id);
+            $record = $this->hydrator->getHydratedRecord($type->id(), $language, $id, $locale->getDefaultLocale());
 
             if ($record !== null) {
                 $records[] = $record;
@@ -777,18 +788,24 @@ final class PublishedRecordSelector
         return $query;
     }
 
-    /** @return list<PublishedRecord> */
+    /**
+     * @param list<PublishedRecordFieldDefinition>|null $fields
+     * @return list<PublishedRecord>
+     */
     private function hydrateListing(
         QueryBuilder $query,
         RecordModule $type,
         PublicLocaleResolution $locale,
-        ?PublishedRecordProjection $projection,
+        ?array $fields,
+        bool $includeThumbnail,
     ): array {
         $items = [];
         foreach (array_chunk($query->getArray(), self::HYDRATION_BATCH_SIZE) as $batch) {
             $rows = array_map(PublishedRecordBaseRow::fromRow(...), $batch);
-            $records = $this->hydrator->hydrate($type, $rows, $locale, $projection);
-            if ($projection !== null) {
+            $records = $fields === null
+                ? $this->hydrator->hydrate($type, $rows, $locale)
+                : $this->hydrator->project($type, $rows, $locale, $fields, $includeThumbnail);
+            if ($fields !== null) {
                 foreach ($records as $record) {
                     $this->visibleIds[$type->id()][$record->getLocale()][$record->getId()] = true;
                 }

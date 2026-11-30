@@ -48,8 +48,8 @@ $page = $records->collection(
     typeCode: 'publication',
     locale: $locale,
     filters: ['publisher' => 'Archive'],
-    sortBy: 'year',
     perPage: 12,
+    sortBy: 'year',
 );
 
 foreach ($page->getItems() as $record) {
@@ -63,8 +63,12 @@ $pagination = $page->getPagination('/publikace', query: ['publisher' => 'Archive
 
 `record()` returns a visible record or `null`. A record can be public without a
 canonical URL. Use `related()`, `referencing()` and `references()` for related
-records and lightweight references. Use `sitemapEntries()` for canonical URLs
-and update times.
+records and lightweight references. Use `languageAlternatives()` for published
+translations with canonical URLs and `sitemapEntries()` for URLs and update times.
+
+Use the optional `recordIds` filter on `collection()` to restrict the SQL count
+and page to a set of eligible records. `selectIds()` accepts the same filter.
+An empty list yields no records.
 
 ### Lightweight listings
 
@@ -84,9 +88,11 @@ $matches = $records->summaries(
 ```
 
 Pass a `PublishedRecordProjection` to `items()`, `collection()` or `others()`
-to load selected fields and optionally the thumbnail. Read only selected fields
-from a projection. Use `record()` for the complete detail, including gallery,
-attachments and tags.
+to load selected fields and optionally the thumbnail. Field codes are validated
+before the query, even for an empty result. Read only selected fields from a
+projection. Use `record()` for the complete detail, including gallery,
+attachments and tags. Complete records are reused within the request for the
+same record, content language and default language.
 
 ```php
 $items = $records->items(
@@ -99,10 +105,13 @@ $items = $records->items(
 
 ## Definition cache
 
-Admin and public reads share a definition snapshot. When using the file cache,
-processes serving the same installation need shared writable storage. Call
-`ContentTypeDefinitionCache::invalidateAfterCommit()` after out-of-band writes
-that change cached definitions.
+Admin and public reads share a lazy definition snapshot within a request. With
+the file cache, installations use shared writable storage for the catalog and
+its lock. A cache hit checks definition IDs and revisions in one database
+query. Builder changes invalidate the catalog after commit. If invalidation
+fails, the application logs the error and the revision check rejects the old
+catalog on the next read. Write definitions through the Builder lifecycle so
+the revision changes in the same transaction as the definition.
 
 ## Development
 

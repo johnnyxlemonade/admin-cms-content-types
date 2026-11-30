@@ -35,7 +35,7 @@ use Lemonade\Framework\Database\Database;
 final class PublishedRecordHydrator
 {
     /**
-     * @var array<int,array<string,array<int,PublishedRecord>>>
+     * @var array<int,array<string,array<int,array<string,PublishedRecord>>>>
      */
     private array $hydratedRecords = [];
 
@@ -54,9 +54,14 @@ final class PublishedRecordHydrator
     /**
      * Returns an already hydrated record without issuing a query
      */
-    public function getHydratedRecord(int $typeId, string $language, int $recordId): ?PublishedRecord
+    public function getHydratedRecord(int $typeId, string $language, int $recordId, string $defaultLocale): ?PublishedRecord
     {
-        return $this->hydratedRecords[$typeId][$language][$recordId] ?? null;
+        return $this->hydratedRecords[$typeId][$language][$recordId][$defaultLocale] ?? null;
+    }
+
+    public function hasHydratedRecord(int $typeId, string $language, int $recordId): bool
+    {
+        return isset($this->hydratedRecords[$typeId][$language][$recordId]);
     }
 
     /**
@@ -69,25 +74,22 @@ final class PublishedRecordHydrator
         RecordModule $type,
         array $rows,
         PublicLocaleResolution $locale,
-        ?PublishedRecordProjection $projection = null,
     ): array {
         if ($rows === []) {
             return [];
         }
 
         $language = $locale->getLocale() ?? throw new \LogicException('Missing public locale.');
-        if ($projection !== null) {
-            return $this->project($type, $rows, $locale, $language, $projection);
-        }
+        $defaultLocale = $locale->getDefaultLocale();
         $requestedRows = $rows;
         $rows = array_values(array_filter(
             $rows,
-            fn(PublishedRecordBaseRow $row): bool => !isset($this->hydratedRecords[$type->id()][$language][$row->getId()]),
+            fn(PublishedRecordBaseRow $row): bool => !isset($this->hydratedRecords[$type->id()][$language][$row->getId()][$defaultLocale]),
         ));
 
         if ($rows === []) {
             return array_map(
-                fn(PublishedRecordBaseRow $row): PublishedRecord => $this->hydratedRecords[$type->id()][$language][$row->getId()],
+                fn(PublishedRecordBaseRow $row): PublishedRecord => $this->hydratedRecords[$type->id()][$language][$row->getId()][$defaultLocale],
                 $requestedRows,
             );
         }
@@ -95,24 +97,16 @@ final class PublishedRecordHydrator
         $this->hydrateRowsForTypes([$type->id() => $type], [$type->id() => $rows], $locale);
 
         return array_map(
-            fn(PublishedRecordBaseRow $row): PublishedRecord => $this->hydratedRecords[$type->id()][$language][$row->getId()],
+            fn(PublishedRecordBaseRow $row): PublishedRecord => $this->hydratedRecords[$type->id()][$language][$row->getId()][$defaultLocale],
             $requestedRows,
         );
     }
 
     /**
-     * Builds listing records independently of the complete detail record cache
-     *
-     * @param list<PublishedRecordBaseRow> $rows
-     * @return list<PublishedRecord>
+     * @return list<PublishedRecordFieldDefinition>
      */
-    private function project(
-        RecordModule $type,
-        array $rows,
-        PublicLocaleResolution $locale,
-        string $language,
-        PublishedRecordProjection $projection,
-    ): array {
+    public function projectionFields(RecordModule $type, PublishedRecordProjection $projection): array
+    {
         $definitions = $this->catalog->getFieldsByCode($type);
         $fields = [];
         foreach (array_unique($projection->getFields()) as $code) {
@@ -123,9 +117,27 @@ final class PublishedRecordHydrator
             $fields[] = $field;
         }
 
+        return $fields;
+    }
+
+    /**
+     * Builds listing records independently of the complete detail record cache
+     *
+     * @param list<PublishedRecordBaseRow> $rows
+     * @param list<PublishedRecordFieldDefinition> $fields
+     * @return list<PublishedRecord>
+     */
+    public function project(
+        RecordModule $type,
+        array $rows,
+        PublicLocaleResolution $locale,
+        array $fields,
+        bool $includeThumbnail,
+    ): array {
+        $language = $locale->getLocale() ?? throw new \LogicException('Missing public locale.');
         $ids = [$type->id() => array_map(static fn(PublishedRecordBaseRow $row): int => $row->getId(), $rows)];
         $values = $fields === [] ? [] : $this->loadFieldValues($ids, $language, [$type->id() => $fields]);
-        $usages = $projection->includesThumbnail() && $type->thumbnailEnabled()
+        $usages = $includeThumbnail && $type->thumbnailEnabled()
             ? ['thumbnail' => new PublishedRecordMediaUsage(['image'], 'thumbnail', null)]
             : [];
         $media = [];
@@ -192,7 +204,7 @@ final class PublishedRecordHydrator
         foreach ($rowsByType as $typeId => $rows) {
             foreach ($rows as $row) {
                 $recordId = $row->getId();
-                $this->hydratedRecords[$typeId][$language][$recordId] = $this->createRecord(
+                $this->hydratedRecords[$typeId][$language][$recordId][$locale->getDefaultLocale()] = $this->createRecord(
                     type: $types[$typeId],
                     row: $row,
                     locale: $locale,

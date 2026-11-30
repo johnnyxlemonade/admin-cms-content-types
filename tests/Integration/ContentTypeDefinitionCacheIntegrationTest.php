@@ -127,7 +127,7 @@ final class ContentTypeDefinitionCacheIntegrationTest extends TestCase
         $builder->save($typeId, $input);
 
         $storedFields = (new DefinitionModel($this->getEnvironment()->getDatabase()))->fields($typeId);
-        foreach ([5, 0] as $expectedQueries) {
+        foreach ([6, 1] as $expectedQueries) {
             $this->getEnvironment()->getInstrumentation()->collect(function (DatabaseMeasurements $measurements) use ($typeId, $expectedQueries, $storedFields): void {
                 $scope = $this->getContainer()->beginScope(ScopeKind::Request);
                 $records = $scope->get(RecordModel::class);
@@ -146,7 +146,7 @@ final class ContentTypeDefinitionCacheIntegrationTest extends TestCase
         $this->getEnvironment()->getInstrumentation()->collect(function (DatabaseMeasurements $measurements) use ($typeId): void {
             $scope = $this->getContainer()->beginScope(ScopeKind::Request);
             self::assertTrue($scope->get(AdminModuleRegistry::class)->has('cms.type_' . $typeId));
-            self::assertSame(0, $measurements->queryCount());
+            self::assertSame(1, $measurements->queryCount());
             $scope->close();
         });
         $edited = $builder->detail($typeId);
@@ -200,7 +200,7 @@ final class ContentTypeDefinitionCacheIntegrationTest extends TestCase
         }
         $this->getEnvironment()->getInstrumentation()->collect(function (DatabaseMeasurements $measurements) use ($typeId): void {
             $this->assertTypeState($typeId, true);
-            self::assertSame(0, $measurements->queryCount());
+            self::assertSame(1, $measurements->queryCount());
         });
     }
 
@@ -217,7 +217,7 @@ final class ContentTypeDefinitionCacheIntegrationTest extends TestCase
         $this->getContainer()->get(AddContentTypeSortOrder::class)->up($this->getEnvironment()->getSchema());
         $this->getEnvironment()->getInstrumentation()->collect(function (DatabaseMeasurements $measurements) use ($typeId): void {
             $this->assertTypeState($typeId, true);
-            self::assertSame(3, $measurements->queryCount());
+            self::assertSame(4, $measurements->queryCount());
         });
     }
 
