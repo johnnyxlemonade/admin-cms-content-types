@@ -17,17 +17,21 @@ namespace Lemonade\Cms\ContentTypes\Record;
 /**
  * Shares one catalog between models and Admin contributions within a single runtime scope
  *
- * A new request scope loads new definitions; saves become fully visible after the redirect
+ * Each scope captures one catalog on first access
+ *
+ * @phpstan-import-type FieldRows from ContentTypeDefinitionCache
+ * @phpstan-import-type Catalog from ContentTypeDefinitionCache
+ * @phpstan-import-type StoredCatalog from ContentTypeDefinitionCache
  */
 final class ContentTypeBootstrapSnapshot
 {
     /** @var list<RecordModule>|null */
     private ?array $modules = null;
 
-    /** @var array<int,list<array<string,mixed>>> */
+    /** @var array<int,FieldRows|string> */
     private array $fields = [];
 
-    /** @var (\Closure():array{modules:list<RecordModule>,fields:array<int,list<array<string,mixed>>>})|null */
+    /** @var (\Closure():(Catalog|StoredCatalog))|null */
     private ?\Closure $loader = null;
 
     private bool $loading = false;
@@ -37,7 +41,7 @@ final class ContentTypeBootstrapSnapshot
     /**
      * Defers database-backed catalog loading until its first runtime consumer
      *
-     * @param \Closure():array{modules:list<RecordModule>,fields:array<int,list<array<string,mixed>>>} $loader
+     * @param \Closure():(Catalog|StoredCatalog) $loader
      */
     public function defer(\Closure $loader): void
     {
@@ -48,16 +52,6 @@ final class ContentTypeBootstrapSnapshot
         $this->loader = $loader;
     }
 
-    /**
-     * @param list<RecordModule> $modules
-     * @param array<int,list<array<string,mixed>>> $fields
-     */
-    private function initialize(array $modules, array $fields): void
-    {
-        $this->modules = $modules;
-        $this->fields = $fields;
-    }
-
     /** @return list<RecordModule> */
     public function modules(): array
     {
@@ -66,12 +60,30 @@ final class ContentTypeBootstrapSnapshot
         return $this->modules ?? throw new \LogicException('Content Type snapshot was not loaded.');
     }
 
-    /** @return array<int,list<array<string,mixed>>> */
-    public function fields(): array
+    /**
+     * Expands only requested types; Admin registration consumes the full catalog
+     *
+     * @param list<int>|null $typeIds
+     * @return array<int,FieldRows>
+     */
+    public function fields(?array $typeIds = null): array
     {
         $this->load();
 
-        return $this->fields;
+        $result = [];
+        foreach ($typeIds ?? array_keys($this->fields) as $id) {
+            $fields = $this->fields[$id] ?? null;
+            if ($fields === null) {
+                continue;
+            }
+            if (is_string($fields)) {
+                $fields = ContentTypeDefinitionCache::unpackFields($fields);
+                $this->fields[$id] = $fields;
+            }
+            $result[$id] = $fields;
+        }
+
+        return $result;
     }
 
     /**
@@ -92,7 +104,8 @@ final class ContentTypeBootstrapSnapshot
         $this->loading = true;
         try {
             $snapshot = ($this->loader)();
-            $this->initialize($snapshot['modules'], $snapshot['fields']);
+            $this->modules = $snapshot['modules'];
+            $this->fields = $snapshot['fields'];
         } catch (\Throwable $failure) {
             $this->failure = $failure;
             throw $failure;

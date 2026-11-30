@@ -5,30 +5,20 @@
 [![PHPStan](https://img.shields.io/github/actions/workflow/status/johnnyxlemonade/admin-cms-content-types/phpstan.yml?branch=main&label=PHPStan&logo=php&logoColor=white&labelColor=5b4baf)](https://github.com/johnnyxlemonade/admin-cms-content-types/actions/workflows/phpstan.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 
-## Introduction
-
-Content Type Builder for Lemonade Admin. Define fields and manage records through
-standard CMS editors and DataGrids. The host application owns public rendering.
+Define custom content types in Lemonade Admin and manage their records through
+the standard editor and DataGrid. The host renders published content.
 
 ## Features
 
-- Visual field layout with validation, defaults and localized values.
-- Text fields: `text`, `textarea`, `richtext`.
-- Scalar fields: `integer`, `decimal`, `boolean`, `date`, `datetime`, `select`.
-- Media fields: `image`, `gallery`, `file`, `files`.
-- `relation`: single or multiple links to records of a configured Content Type.
-- `repeater`: ordered groups with `text`, `textarea` and `richtext` children; no nesting.
-- Drafts, publication, SEO, ownership, permissions, audit and soft deletion.
-- Optional thumbnail, gallery, attachments and localized tags per type.
-- Published record API with filtering, search, pagination, relations and sitemap entries.
-- Czech and English Admin interface.
+- Visual layout with localized fields, validation and defaults.
+- Text, rich text, numbers, dates, booleans, selects, media, relations and repeaters.
+- Drafts, publication, SEO, ownership and audit history.
+- Optional thumbnail, gallery, attachments, localized tags and canonical URLs.
 
 ## Requirements
 
 - PHP 8.3 or newer, tested on PHP 8.3–8.6.
-- `johnnyxlemonade/framework:dev-main`.
-- `johnnyxlemonade/admin-platform:dev-main`.
-- `johnnyxlemonade/cms-core:dev-main`.
+- Lemonade Framework, Admin Platform and CMS Core (`dev-main`).
 
 ## Installation
 
@@ -36,28 +26,22 @@ standard CMS editors and DataGrids. The host application owns public rendering.
 composer require johnnyxlemonade/admin-cms-content-types:dev-main
 ```
 
-Composer metadata registers the module automatically. Run the host's migrations,
-permission sync and Admin asset publication before use.
-
-Grant `cms.content-types.view` and `cms.content-types.manage_definitions` to
-Builder users. Record permissions are separate for each type; permission sync
-does not grant access to roles.
+Composer discovers the module automatically. Run the host's migrations,
+permission sync and Admin asset publication, then grant the module permissions
+to the appropriate roles. For the Builder, grant `cms.content-types.view` and
+`cms.content-types.manage_definitions`. Each type has separate record permissions.
 
 ## Usage
 
-Open `<admin-base>/cms/content-types` to create a type and arrange its fields.
-Enabled types appear in the Content menu. Drafts may be incomplete; publication
-requires all required values.
+Open `<admin-base>/cms/content-types` to define a type. Enabled types appear in
+the **Content** menu. Enable media and tags per type. Turning off a capability
+or archiving a field keeps its data. Localized URL prefixes apply to new paths.
 
-Thumbnail, gallery, attachments and tags are off by default. Enable them in the
-type definition. Disabling a capability or archiving a field preserves its data.
-Optional localized route prefixes apply to newly reserved URLs.
+## Published records
 
-## Public records
-
-Inject [PublishedRecordReadModel](src/Public/PublishedRecordReadModel.php) and pass
-`PublicLocaleResolution` from CMS routing. Type and field codes below are examples
-of definitions created in the Builder.
+Inject [PublishedRecordReadModel](src/Public/PublishedRecordReadModel.php) and use
+the `PublicLocaleResolution` from CMS routing. The type and field codes in these
+examples come from the Builder.
 
 ```php
 $page = $records->collection(
@@ -77,33 +61,56 @@ foreach ($page->getItems() as $record) {
 $pagination = $page->getPagination('/publikace', query: ['publisher' => 'Archive']);
 ```
 
-Reads enforce publication, locale and type availability. `record()` returns
-`null` when unavailable; collections and relations return empty results when nothing matches.
-A visible record without a canonical route has a `null` public URL.
+`record()` returns a visible record or `null`. A record can be public without a
+canonical URL. Use `related()`, `referencing()` and `references()` for related
+records and lightweight references. Use `sitemapEntries()` for canonical URLs
+and update times.
 
-| Method | Use |
-| --- | --- |
-| `record()` / `collection()` | One record or a filtered page |
-| `related()` / `relatedForRecords()` | Visible relation targets for one or multiple source records |
-| `referencing()` | A page of records linking to a target |
-| `references()` | Lightweight record references |
-| `sitemapEntries()` | Canonical URLs and update times for the host's sitemap provider |
+### Lightweight listings
 
-[PublishedRecord](src/Public/PublishedRecord.php) exposes scalar fields, repeaters,
-media, tags and SEO through getters. Relations load only when requested.
+Use `summaries()` for text listings or search results. It reads the requested
+scalar or repeater values without loading media or tags.
+
+```php
+$matches = $records->summaries(
+    'publication',
+    $locale,
+    fields: ['perex'],
+    search: $term,
+    searchFields: ['perex', 'annotation'],
+    searchRelations: ['workplace'],
+    limit: 250,
+);
+```
+
+Pass a `PublishedRecordProjection` to `items()`, `collection()` or `others()`
+to load selected fields and optionally the thumbnail. Read only selected fields
+from a projection. Use `record()` for the complete detail, including gallery,
+attachments and tags.
+
+```php
+$items = $records->items(
+    typeCode: 'article',
+    locale: $locale,
+    projection: new PublishedRecordProjection(['summary'], thumbnail: true),
+    limit: 3,
+);
+```
+
+## Definition cache
+
+Admin and public reads share a definition snapshot. When using the file cache,
+processes serving the same installation need shared writable storage. Call
+`ContentTypeDefinitionCache::invalidateAfterCommit()` after out-of-band writes
+that change cached definitions.
 
 ## Development
 
-From the package root:
-
 ```bash
 composer install
-composer test
-composer stan
-composer cs:check
 composer qa
 ```
 
 ## License
 
-Lemonade CMS Content Types is licensed under the [Apache License 2.0](LICENSE).
+[Apache License 2.0](LICENSE)

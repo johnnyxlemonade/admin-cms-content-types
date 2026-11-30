@@ -139,6 +139,7 @@ return [
         'author_max_length' => 'Author name must be 255 characters or fewer',
         'page_title_max_length' => 'Page title must be 180 characters or fewer',
         'meta_description_max_length' => 'Meta description must be 255 characters or fewer',
+        'keywords_max_length' => 'Keywords must be 180 characters or fewer',
         'tag_max_length' => 'Each tag must be 255 characters or fewer',
         'locale_invalid' => 'The selected language is not enabled',
         'publication_invalid' => 'Select a valid publication status',

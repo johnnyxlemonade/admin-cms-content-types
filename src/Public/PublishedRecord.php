@@ -18,13 +18,23 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use Lemonade\Admin\File\FileMetadata;
 use Lemonade\Admin\File\PublishedMediaInterface;
+use Lemonade\Cms\Content\PublishedContentInterface;
+use Lemonade\Cms\Content\PublishedPresentation;
+use Lemonade\Cms\Content\PublishedPublication;
+use Lemonade\Cms\Content\PublishedSeo;
 use Lemonade\Cms\ContentTypes\Record\RecordFieldValue;
 
 /**
  * Represents a published translation with its visible fields and media
  */
-final readonly class PublishedRecord implements PublishedMediaInterface
+final readonly class PublishedRecord implements PublishedContentInterface, PublishedMediaInterface
 {
+    private PublishedPublication $publication;
+
+    private PublishedSeo $seo;
+
+    private PublishedPresentation $presentation;
+
     /**
      * Creates a complete published record projection
      *
@@ -40,8 +50,8 @@ final readonly class PublishedRecord implements PublishedMediaInterface
         private string $typeCode,
         private string $locale,
         private string $title,
-        private DateTimeImmutable $publishedAt,
-        private DateTimeImmutable $updatedAt,
+        DateTimeImmutable $publishedAt,
+        DateTimeImmutable $updatedAt,
         private ?string $publicUrl,
         private array $fields,
         private array $repeatedFields,
@@ -50,17 +60,30 @@ final readonly class PublishedRecord implements PublishedMediaInterface
         private array $attachments,
         private array $fieldFiles,
         private array $tags,
-        private ?string $pageTitle,
-        private ?string $metaDescription,
+        ?string $pageTitle,
+        ?string $metaDescription,
         private ?string $authorName,
-        private bool $recommended,
-        private bool $showAuthor,
-        private bool $sharingEnabled,
-        private bool $showPublishedAt,
-        private bool $showThumbnail,
-        private bool $showReadingTime,
-        private bool $showTags,
-    ) {}
+        bool $recommended,
+        bool $showAuthor,
+        bool $sharingEnabled,
+        bool $showPublishedAt,
+        bool $showThumbnail,
+        bool $showReadingTime,
+        bool $showTags,
+        ?string $keywords = null,
+    ) {
+        $this->publication = new PublishedPublication($publishedAt, $updatedAt);
+        $this->seo = new PublishedSeo($pageTitle, $metaDescription, $keywords);
+        $this->presentation = new PublishedPresentation(
+            recommended: $recommended,
+            showAuthor: $showAuthor,
+            sharingEnabled: $sharingEnabled,
+            showPublishedAt: $showPublishedAt,
+            showThumbnail: $showThumbnail,
+            showReadingTime: $showReadingTime,
+            showTags: $showTags,
+        );
+    }
 
     /**
      * Returns the record identifier
@@ -99,7 +122,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getPublishedAt(): DateTimeImmutable
     {
-        return $this->publishedAt;
+        return $this->publication->getPublishedAt();
     }
 
     /**
@@ -107,7 +130,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getUpdatedAt(): DateTimeImmutable
     {
-        return $this->updatedAt;
+        return $this->publication->getUpdatedAt();
     }
 
     /**
@@ -155,7 +178,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getThumbnail(): ?FileMetadata
     {
-        return $this->thumbnail;
+        return $this->presentation->isThumbnailShown() ? $this->thumbnail : null;
     }
 
     /**
@@ -198,7 +221,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getTags(): array
     {
-        return $this->tags;
+        return $this->presentation->areTagsShown() ? $this->tags : [];
     }
 
     /**
@@ -206,7 +229,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getPageTitle(): ?string
     {
-        return $this->pageTitle;
+        return $this->seo->getPageTitle();
     }
 
     /**
@@ -214,7 +237,12 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getMetaDescription(): ?string
     {
-        return $this->metaDescription;
+        return $this->seo->getMetaDescription();
+    }
+
+    public function getKeywords(): ?string
+    {
+        return $this->seo->getKeywords();
     }
 
     /**
@@ -222,7 +250,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function getAuthorName(): ?string
     {
-        return $this->showAuthor ? $this->authorName : null;
+        return $this->presentation->isAuthorShown() ? $this->authorName : null;
     }
 
     /**
@@ -230,7 +258,12 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isRecommended(): bool
     {
-        return $this->recommended;
+        return $this->presentation->isRecommended();
+    }
+
+    public function getPresentation(): PublishedPresentation
+    {
+        return $this->presentation;
     }
 
     /**
@@ -238,7 +271,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isAuthorShown(): bool
     {
-        return $this->showAuthor;
+        return $this->presentation->isAuthorShown();
     }
 
     /**
@@ -246,7 +279,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isSharingEnabled(): bool
     {
-        return $this->sharingEnabled;
+        return $this->presentation->isSharingEnabled();
     }
 
     /**
@@ -254,7 +287,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isPublishedAtShown(): bool
     {
-        return $this->showPublishedAt;
+        return $this->presentation->isPublishedAtShown();
     }
 
     /**
@@ -262,7 +295,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isThumbnailShown(): bool
     {
-        return $this->showThumbnail;
+        return $this->presentation->isThumbnailShown();
     }
 
     /**
@@ -270,7 +303,7 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isReadingTimeShown(): bool
     {
-        return $this->showReadingTime;
+        return $this->presentation->isReadingTimeShown();
     }
 
     /**
@@ -278,6 +311,6 @@ final readonly class PublishedRecord implements PublishedMediaInterface
      */
     public function isTagsShown(): bool
     {
-        return $this->showTags;
+        return $this->presentation->areTagsShown();
     }
 }

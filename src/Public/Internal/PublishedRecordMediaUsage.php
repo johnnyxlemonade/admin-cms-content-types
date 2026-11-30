@@ -24,10 +24,12 @@ use InvalidArgumentException;
 final readonly class PublishedRecordMediaUsage
 {
     /**
-     * Associates an accepted file kind with exactly one system or field destination
+     * Associates accepted file kinds with exactly one system or field destination
+     *
+     * @param non-empty-list<string> $kinds
      */
     public function __construct(
-        private string $kind,
+        private array $kinds,
         private ?string $systemUsage,
         private ?string $fieldCode,
     ) {
@@ -37,11 +39,11 @@ final readonly class PublishedRecordMediaUsage
     }
 
     /**
-     * Returns the accepted file kind
+     * Reports whether this usage accepts the stored file kind
      */
-    public function getKind(): string
+    public function acceptsKind(string $kind): bool
     {
-        return $this->kind;
+        return in_array($kind, $this->kinds, true);
     }
 
     /**

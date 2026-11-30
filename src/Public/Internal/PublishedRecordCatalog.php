@@ -34,9 +34,9 @@ final class PublishedRecordCatalog
     private ?array $types = null;
 
     /**
-     * @var array<int,list<PublishedRecordFieldDefinition>>|null
+     * @var array<int,list<PublishedRecordFieldDefinition>>
      */
-    private ?array $fields = null;
+    private array $fields = [];
 
     /**
      * Shares the existing definition models without loading their catalogs
@@ -101,23 +101,31 @@ final class PublishedRecordCatalog
      */
     public function getFields(RecordModule $type): array
     {
-        if ($this->fields === null) {
-            $this->fields = [];
-            $definitions = $this->definitions->fieldsForTypes(array_values(array_map(
-                static fn(RecordModule $recordType): int => $recordType->id(),
-                $this->getTypes(),
-            )));
-            foreach ($definitions as $typeId => $fields) {
-                $this->fields[$typeId] = [];
-                foreach ($fields as $field) {
-                    if ($field['archived_at'] === null) {
-                        $this->fields[$typeId][] = PublishedRecordFieldDefinition::fromDefinition($field);
-                    }
+        $id = $type->id();
+
+        return $this->fields[$id] ?? $this->getFieldsForTypes([$id])[$id];
+    }
+
+    /**
+     * Converts active definitions only for requested types, retaining batch reads on a miss
+     *
+     * @param list<int> $typeIds
+     * @return array<int,list<PublishedRecordFieldDefinition>>
+     */
+    public function getFieldsForTypes(array $typeIds): array
+    {
+        $missing = array_values(array_diff($typeIds, array_keys($this->fields)));
+        foreach ($this->definitions->fieldsForTypes($missing) as $id => $definitions) {
+            $fields = [];
+            foreach ($definitions as $definition) {
+                if ($definition['archived_at'] === null) {
+                    $fields[] = PublishedRecordFieldDefinition::fromDefinition($definition);
                 }
             }
+            $this->fields[$id] = $fields;
         }
 
-        return $this->fields[$type->id()] ?? [];
+        return array_intersect_key($this->fields, array_flip($typeIds));
     }
 
     /**

@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Lemonade\Cms\ContentTypes\Models;
 
+use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
 use Lemonade\Framework\Database\Database;
 
 /**
@@ -32,6 +33,7 @@ final class DefinitionModel
     public function __construct(
         private readonly Database $database,
         array $fieldCatalog = [],
+        private ?ContentTypeBootstrapSnapshot $snapshot = null,
     ) {
         $this->fieldCatalog = $fieldCatalog;
     }
@@ -75,6 +77,9 @@ final class DefinitionModel
      */
     public function fields(int $id, bool $lock = false): array
     {
+        if (!$lock && $this->snapshot !== null && !isset($this->fieldCatalog[$id])) {
+            $this->fieldCatalog += $this->snapshot->fields([$id]);
+        }
         if (!$lock && array_key_exists($id, $this->fieldCatalog)) {
             return $this->fieldCatalog[$id];
         }
@@ -106,6 +111,9 @@ final class DefinitionModel
         $result = array_fill_keys($typeIds, []);
         if ($typeIds === []) {
             return $result;
+        }
+        if (!$lock && $this->snapshot !== null) {
+            $this->fieldCatalog += $this->snapshot->fields($typeIds);
         }
         $missingTypeIds = $lock ? $typeIds : array_values(array_filter(
             $typeIds,
@@ -374,6 +382,7 @@ final class DefinitionModel
      */
     private function clearFieldCatalog(): void
     {
+        $this->snapshot = null;
         $this->fieldCatalog = [];
     }
 

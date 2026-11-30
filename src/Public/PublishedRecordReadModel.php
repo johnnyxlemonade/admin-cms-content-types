@@ -78,6 +78,16 @@ final readonly class PublishedRecordReadModel
     }
 
     /**
+     * Returns canonical URLs of published translations in enabled language order
+     *
+     * @return array<string,string>
+     */
+    public function languageAlternatives(string $typeCode, int $id, PublicLocaleResolution $resolution): array
+    {
+        return $this->selector->languageAlternatives($typeCode, $id, $resolution);
+    }
+
+    /**
      * Returns one visible record or null when the record is unavailable
      */
     public function record(string $typeCode, int $id, PublicLocaleResolution $locale): ?PublishedRecord
@@ -110,6 +120,7 @@ final readonly class PublishedRecordReadModel
         ?string $sortBy = null,
         string $sortDirection = 'desc',
         array $relationPresence = [],
+        ?PublishedRecordProjection $projection = null,
     ): PublishedRecordCollection {
         return $this->selector->collection(
             typeCode: $typeCode,
@@ -128,7 +139,58 @@ final readonly class PublishedRecordReadModel
                 perPage: $perPage,
                 tag: $tag,
             ),
+            projection: $projection,
         );
+    }
+
+    /**
+     * Returns the latest matching titles, canonical URLs and selected values without pagination totals
+     *
+     * @param list<string> $fields Scalar or repeater fields returned on each summary
+     * @param list<string> $searchFields Scalar fields searched alongside the title
+     * @param list<string> $searchRelations Relation fields searched by visible target title
+     * @return list<PublishedRecordSummary>
+     */
+    public function summaries(
+        string $typeCode,
+        PublicLocaleResolution $locale,
+        array $fields = [],
+        ?string $search = null,
+        array $searchFields = [],
+        array $searchRelations = [],
+        int $limit = 50,
+    ): array {
+        return $this->selector->summaries(
+            $typeCode,
+            $locale,
+            new PublishedRecordCriteria(search: $search, searchFields: $searchFields, searchRelations: $searchRelations),
+            $fields,
+            $limit,
+        );
+    }
+
+    /**
+     * Returns ordered visible records without computing a pagination total
+     *
+     * @param array<string,int|list<int>> $relations
+     * @param array<string,bool> $relationPresence
+     * @param array<string,array{from?:string,to?:string}> $ranges
+     * @return list<PublishedRecord>
+     */
+    public function items(
+        string $typeCode,
+        PublicLocaleResolution $locale,
+        ?PublishedRecordProjection $projection = null,
+        ?int $limit = null,
+        array $relations = [],
+        array $relationPresence = [],
+        array $ranges = [],
+    ): array {
+        return $this->selector->items($typeCode, $locale, new PublishedRecordCriteria(
+            relations: $relations,
+            relationPresence: $relationPresence,
+            ranges: PublishedRecordRangeBound::fromRanges($ranges),
+        ), $limit, $projection);
     }
 
     /**
@@ -202,8 +264,9 @@ final readonly class PublishedRecordReadModel
         PublicLocaleResolution $locale,
         int $limit = 5,
         ?string $tag = null,
+        ?PublishedRecordProjection $projection = null,
     ): array {
-        return $this->selector->others($typeCode, $id, $locale, $limit, $tag);
+        return $this->selector->others($typeCode, $id, $locale, $limit, $tag, $projection);
     }
 
     /**
@@ -339,15 +402,17 @@ final readonly class PublishedRecordReadModel
     /**
      * Returns lightweight published references with one scalar label field
      *
+     * @param list<int>|null $ids Restrict references to these record identifiers
      * @return list<PublishedRecordReference>
      */
     public function references(
         string $typeCode,
         PublicLocaleResolution $locale,
-        string $labelField,
+        ?string $labelField = null,
         ?string $sortField = null,
         ?string $groupField = null,
+        ?array $ids = null,
     ): array {
-        return $this->selector->references($typeCode, $locale, $labelField, $sortField, $groupField);
+        return $this->selector->references($typeCode, $locale, $labelField, $sortField, $groupField, $ids);
     }
 }

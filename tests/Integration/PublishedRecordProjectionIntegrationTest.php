@@ -16,6 +16,7 @@ namespace Lemonade\Cms\ContentTypes\Tests\Integration;
 
 use Lemonade\Cms\Content\CmsContentInput;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
+use Lemonade\Cms\ContentTypes\Public\PublishedRecordProjection;
 use Lemonade\Cms\ContentTypes\Public\PublishedRecordReference;
 use Lemonade\Cms\ContentTypes\Record\RecordData;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
@@ -56,6 +57,34 @@ final class PublishedRecordProjectionIntegrationTest extends TestCase
         }
 
         parent::tearDown();
+    }
+
+    public function testLimitedListingUsesOneQueryForVisibleBaseRows(): void
+    {
+        $environment = $this->getEnvironment();
+        $definitions = new DefinitionModel($environment->getDatabase());
+        $typeId = $definitions->createType(['code' => 'bulletin', 'name' => 'Bulletin', 'enabled' => 1]);
+        $lifecycle = $environment->createLifecycle(new RecordModule($typeId, 'Bulletin', 'bulletin', true));
+
+        $publishedIds = [];
+        foreach (['First', 'Second'] as $title) {
+            $id = $lifecycle->createDraft(7, 'cs');
+            $input = ['locale' => 'cs', 'title' => $title, 'publication_state' => '2'];
+            $lifecycle->save(7, $id, CmsContentInput::fromEditor($input), RecordData::fromEditor($input));
+            $publishedIds[] = $id;
+        }
+        $lifecycle->createDraft(7, 'cs');
+
+        $reader = $environment->createPublicReader();
+        $locale = PublicLocaleResolution::route('cs', 'cs', '');
+        $reader->selectIds('bulletin', $locale);
+        $environment->getInstrumentation()->collect(static function (DatabaseMeasurements $measurements) use ($reader, $locale, $publishedIds): void {
+            $items = $reader->items('bulletin', $locale, new PublishedRecordProjection([]), limit: 1);
+            self::assertCount(1, $items);
+            self::assertSame($publishedIds[1], $items[0]->getId());
+            self::assertSame('Second', $items[0]->getTitle());
+            self::assertSame(1, $measurements->queryCount());
+        });
     }
 
     /**

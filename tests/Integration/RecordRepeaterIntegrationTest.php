@@ -346,6 +346,11 @@ final class RecordRepeaterIntegrationTest extends TestCase
 
         $publicRepeated = $public->record('integration', $id, $publicCs)?->getRepeatedField('sections');
 
+        $summaries = $public->summaries('integration', $publicCs, fields: ['sections'], limit: 1);
+        self::assertCount(1, $summaries);
+        self::assertSame([], $summaries[0]->getFields());
+        self::assertEquals($publicRepeated, $summaries[0]->getRepeatedField('sections'));
+
         self::assertNotNull($publicRepeated);
         self::assertSame([$firstItemId, $secondItemId], array_map(static fn($item): int => $item->getId(), $publicRepeated));
         self::assertSame('První sekce', $publicRepeated[0]->getField('title')->getValue());

@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 namespace Lemonade\Cms\ContentTypes\Migrations;
 
+use Lemonade\Cms\ContentTypes\Record\ContentTypeDefinitionCache;
 use Lemonade\Framework\Database\Database;
 use Lemonade\Framework\Database\Migration\MigrationInterface;
 use Lemonade\Framework\Database\Schema\Blueprint\TableBlueprint;
@@ -27,7 +28,10 @@ final readonly class AddContentTypeSortOrder implements MigrationInterface
     /**
      * Creates the migration with access to existing definitions
      */
-    public function __construct(private Database $database) {}
+    public function __construct(
+        private Database $database,
+        private ?ContentTypeDefinitionCache $definitionCache = null,
+    ) {}
 
     /**
      * Returns the stable migration identifier
@@ -57,5 +61,6 @@ final readonly class AddContentTypeSortOrder implements MigrationInterface
                 ->set(['sort_order' => $sortOrder])
                 ->update();
         }
+        $this->definitionCache?->invalidateAfterCommit();
     }
 }

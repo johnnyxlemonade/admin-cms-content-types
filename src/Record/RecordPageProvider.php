@@ -277,6 +277,7 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
             'tags' => $translation['tags'] ?? [],
             'page_title' => (string) ($translation['page_title'] ?? ''),
             'meta_description' => (string) ($translation['meta_description'] ?? ''),
+            'keywords' => (string) ($translation['keywords'] ?? ''),
             'url_segment' => $canonicalPath === '' ? '' : basename($canonicalPath),
             ...CmsDisplaySettings::values($article),
             'publication_state' => $publicationState->getEditorValue(),

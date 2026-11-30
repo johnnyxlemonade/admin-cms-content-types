@@ -43,6 +43,7 @@ final readonly class PublishedRecordBaseRow
         private bool $showThumbnail,
         private bool $showReadingTime,
         private bool $showTags,
+        private ?string $keywords = null,
     ) {}
 
     /**
@@ -107,6 +108,11 @@ final readonly class PublishedRecordBaseRow
     public function getMetaDescription(): ?string
     {
         return $this->metaDescription;
+    }
+
+    public function getKeywords(): ?string
+    {
+        return $this->keywords;
     }
 
     /**
@@ -197,6 +203,7 @@ final readonly class PublishedRecordBaseRow
             showThumbnail: (bool) $row['show_thumbnail'],
             showReadingTime: (bool) $row['show_reading_time'],
             showTags: (bool) $row['show_tags'],
+            keywords: isset($row['keywords']) ? (string) $row['keywords'] : null,
         );
     }
 }

@@ -36,6 +36,8 @@ final readonly class RecordEditorValidationSchema
                 ->maxLength(180, $this->translator->get('records.validation.page_title_max_length'))
             ->field('meta_description', $this->translator->get('admin.seo.meta_description'))
                 ->maxLength(255, $this->translator->get('records.validation.meta_description_max_length'))
+            ->field('keywords', $this->translator->get('admin.seo.keywords'))
+                ->maxLength(180, $this->translator->get('records.validation.keywords_max_length'))
             ->field('publication_state', $this->translator->get('records.fields.publication_state'))
                 ->inList(array_keys(CmsPublicationState::editorOptionLabelKeys()), $this->translator->get('records.validation.publication_invalid'))
             ->field('published_at', $this->translator->get('records.fields.published_at'))

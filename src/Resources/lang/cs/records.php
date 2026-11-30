@@ -139,6 +139,7 @@ return [
         'author_max_length' => 'Jméno autora může mít nejvýše 255 znaků',
         'page_title_max_length' => 'Titulek stránky může mít nejvýše 180 znaků',
         'meta_description_max_length' => 'Popis pro vyhledávače může mít nejvýše 255 znaků',
+        'keywords_max_length' => 'Klíčová slova mohou mít nejvýše 180 znaků',
         'tag_max_length' => 'Štítek může mít nejvýše 255 znaků',
         'locale_invalid' => 'Vybraný jazyk není aktivní',
         'publication_invalid' => 'Vyberte platný stav publikace',

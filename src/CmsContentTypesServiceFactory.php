@@ -37,7 +37,9 @@ use Lemonade\Cms\ContentTypes\Field\Types\TextFieldType;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
+use Lemonade\Cms\ContentTypes\Record\ContentTypeDefinitionCache;
 use Lemonade\Cms\ContentTypes\Record\RecordProviderFactory;
+use Lemonade\Framework\Cache\CacheManager;
 use Lemonade\Framework\Container\ContainerInterface;
 use Lemonade\Framework\Database\Config\DatabaseRuntimeConfig;
 use Lemonade\Framework\Database\Database;
@@ -76,17 +78,23 @@ final readonly class CmsContentTypesServiceFactory
                 return ['modules' => [], 'fields' => []];
             }
 
-            $database = $container->get(Database::class);
-            $fieldTypes = $container->get(FieldTypeRegistry::class);
-            $modules = (new RecordModel($database, $fieldTypes))->modules();
+            $load = static function () use ($container): array {
+                $database = $container->get(Database::class);
+                $fieldTypes = $container->get(FieldTypeRegistry::class);
+                $modules = (new RecordModel($database, $fieldTypes))->modules();
 
-            return [
-                'modules' => $modules,
-                'fields' => (new DefinitionModel($database))->fieldsForTypes(array_map(
-                    static fn($module): int => $module->id(),
-                    $modules,
-                )),
-            ];
+                return [
+                    'modules' => $modules,
+                    'fields' => (new DefinitionModel($database))->fieldsForTypes(array_map(
+                        static fn($module): int => $module->id(),
+                        $modules,
+                    )),
+                ];
+            };
+
+            return $container->has(CacheManager::class)
+                ? $container->get(ContentTypeDefinitionCache::class)->remember($load)
+                : $load();
         });
 
         return $snapshot;
@@ -99,7 +107,7 @@ final readonly class CmsContentTypesServiceFactory
     {
         return new DefinitionModel(
             $container->get(Database::class),
-            $container->get(ContentTypeBootstrapSnapshot::class)->fields(),
+            snapshot: $container->get(ContentTypeBootstrapSnapshot::class),
         );
     }
 
@@ -111,7 +119,7 @@ final readonly class CmsContentTypesServiceFactory
         return new RecordModel(
             $container->get(Database::class),
             $container->get(FieldTypeRegistry::class),
-            $container->get(ContentTypeBootstrapSnapshot::class)->modules(),
+            snapshot: $container->get(ContentTypeBootstrapSnapshot::class),
         );
     }
 

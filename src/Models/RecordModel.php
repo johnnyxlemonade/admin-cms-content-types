@@ -19,6 +19,7 @@ use InvalidArgumentException;
 use Lemonade\Cms\CmsPublicationState;
 use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Public\RepeatedFieldItem;
+use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
 use Lemonade\Cms\ContentTypes\Record\RecordFieldValue;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Framework\Database\Database;
@@ -50,6 +51,7 @@ final class RecordModel
         private readonly Database $database,
         private readonly FieldTypeRegistry $types,
         ?array $moduleCatalog = null,
+        private readonly ?ContentTypeBootstrapSnapshot $snapshot = null,
     ) {
         $this->moduleCatalog = $moduleCatalog;
     }
@@ -63,6 +65,9 @@ final class RecordModel
     {
         if ($this->moduleCatalog !== null) {
             return $this->moduleCatalog;
+        }
+        if ($this->snapshot !== null) {
+            return $this->moduleCatalog = $this->snapshot->modules();
         }
         $routePrefixes = [];
         foreach ($this->database->table('cms_content_type_route_prefix')->getArray() as $row) {
@@ -163,18 +168,32 @@ final class RecordModel
             return [];
         }
 
+        $storageFields = [];
+        foreach ($fieldsByType as $fields) {
+            foreach ($fields as $field) {
+                if ($field['archived_at'] !== null) {
+                    continue;
+                }
+                $storage = $this->types->get((string) $field['kind'])->storage();
+                if ($storage !== null) {
+                    $storageFields[(int) $field['localized']][(int) $field['id']] = $storage;
+                }
+            }
+        }
+
         $stored = [];
-        $rows = $this->database->table('cms_content_record_value')
-            ->whereIn('record_id', $recordIds)
-            ->getArray();
-        $localized = $this->database->table('cms_content_record_translation_value v')
-            ->selectRaw('v.*')
-            ->joinOn('cms_content_record_translation t', 't.id', '=', 'v.translation_id')
-            ->whereIn('v.record_id', $recordIds)
-            ->where('t.locale', $locale)
-            ->getArray();
-        foreach ([0 => $rows, 1 => $localized] as $scope => $values) {
-            foreach ($values as $row) {
+        foreach ($storageFields as $scope => $fields) {
+            $columns = ['v.record_id', 'v.field_id'];
+            foreach (array_unique($fields) as $storage) {
+                $columns[] = 'v.value_' . $storage;
+            }
+            $query = $scope === 1
+                ? $this->database->table('cms_content_record_translation_value v')
+                    ->joinOn('cms_content_record_translation t', 't.id', '=', 'v.translation_id')
+                    ->where('t.locale', $locale)
+                : $this->database->table('cms_content_record_value v');
+            $rows = $query->select($columns)->whereIn('v.record_id', $recordIds)->whereIn('v.field_id', array_keys($fields))->getArray();
+            foreach ($rows as $row) {
                 $stored[$scope][(int) $row['record_id']][(int) $row['field_id']] = $row;
             }
         }
@@ -260,6 +279,7 @@ final class RecordModel
         }
         $fieldIds = array_map(static fn(array $field): int => (int) $field['id'], $fields);
         $items = $this->database->table('cms_content_repeater_item')
+            ->select(['id', 'record_id', 'field_id'])
             ->whereIn('record_id', $recordIds)
             ->whereIn('field_id', $fieldIds)
             ->orderBy('record_id')
@@ -271,18 +291,29 @@ final class RecordModel
             return $result;
         }
         $itemIds = array_map(static fn(array $item): int => (int) $item['id'], $items);
-        $values = [];
-        foreach ($this->database->table('cms_content_repeater_item_value')->whereIn('item_id', $itemIds)->getArray() as $value) {
-            $values[0][(int) $value['item_id']][(int) $value['child_field_id']] = $value['value_text'];
+        $childIds = [];
+        foreach ($fields as $field) {
+            foreach ($field['children'] as $child) {
+                if ($child['archived_at'] === null) {
+                    $childIds[(int) $child['localized']][] = (int) $child['id'];
+                }
+            }
         }
-        $localized = $this->database->table('cms_content_repeater_item_translation_value v')
-            ->select(['v.item_id', 'v.child_field_id', 'v.value_text'])
-            ->joinOn('cms_content_record_translation t', 't.id', '=', 'v.translation_id')
-            ->whereIn('v.item_id', $itemIds)
-            ->where('t.locale', $locale)
-            ->getArray();
-        foreach ($localized as $value) {
-            $values[1][(int) $value['item_id']][(int) $value['child_field_id']] = $value['value_text'];
+
+        $values = [];
+        foreach ($childIds as $localized => $ids) {
+            $query = $localized === 1
+                ? $this->database->table('cms_content_repeater_item_translation_value v')
+                    ->joinOn('cms_content_record_translation t', 't.id', '=', 'v.translation_id')
+                    ->where('t.locale', $locale)
+                : $this->database->table('cms_content_repeater_item_value v');
+            $storedValues = $query->select(['v.item_id', 'v.child_field_id', 'v.value_text'])
+                ->whereIn('v.item_id', $itemIds)
+                ->whereIn('v.child_field_id', $ids)
+                ->getArray();
+            foreach ($storedValues as $value) {
+                $values[$localized][(int) $value['item_id']][(int) $value['child_field_id']] = $value['value_text'];
+            }
         }
         $definitions = array_column($fields, null, 'id');
         foreach ($items as $item) {

@@ -97,6 +97,7 @@ final readonly class RecordEditor implements
                 new EditorFieldDefinition(name: 'title', type: 'text', readOnly: false, permission: null),
                 new EditorFieldDefinition(name: 'page_title', type: 'text', readOnly: false, permission: null),
                 new EditorFieldDefinition(name: 'meta_description', type: 'text', readOnly: false, permission: null),
+                new EditorFieldDefinition(name: 'keywords', type: 'text', readOnly: false, permission: null),
                 ...($this->module->tagsEnabled()
                     ? [new EditorFieldDefinition(name: 'tags', type: 'text', readOnly: false, permission: null)]
                     : []),

@@ -26,6 +26,7 @@ use Lemonade\Admin\Http\AdminErrorCode;
 use Lemonade\Admin\Identity\LocalActorGuard;
 use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
+use Lemonade\Cms\ContentTypes\Record\ContentTypeDefinitionCache;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Framework\Database\Exception\DatabaseException;
 use Lemonade\Framework\Http\HttpStatus;
@@ -43,6 +44,7 @@ final readonly class DefinitionService
         private LocalActorGuard $actors,
         private AuthorizationService $authorization,
         private ?PermissionSyncService $permissions = null,
+        private ?ContentTypeDefinitionCache $definitionCache = null,
     ) {}
 
     /**
@@ -106,7 +108,7 @@ final readonly class DefinitionService
                     $this->validation->fail('code', 'duplicate');
                 }
                 $definition = $this->validation->definition($input['definition'] ?? null);
-                $storedFields = $id === null ? [] : $this->model->fields($id);
+                $storedFields = $id === null ? [] : $this->model->fields($id, lock: true);
                 $storedRows = $id === null ? [] : $this->model->rows($id);
                 $prepared = $this->validation->prepare($definition, $storedFields, $storedRows);
                 $storedById = array_column($storedFields, null, 'id');
@@ -170,6 +172,7 @@ final readonly class DefinitionService
                     $this->model->updateType($typeId, $values, (int) $existing['revision']);
                 }
                 $this->model->saveRoutePrefixes($typeId, $routePrefixes);
+                $this->definitionCache?->invalidateAfterCommit();
                 $events->record(new DomainEvent(
                     ModuleManifest::CODE . ($existing === null ? '.created' : '.updated'),
                     ModuleManifest::CODE,
@@ -200,6 +203,7 @@ final readonly class DefinitionService
                 return;
             }
             $this->model->updateType($id, ['enabled' => (int) $enabled], (int) $type['revision']);
+            $this->definitionCache?->invalidateAfterCommit();
             $events->record(new DomainEvent(
                 ModuleManifest::CODE . ($enabled ? '.enabled' : '.disabled'),
                 ModuleManifest::CODE,
@@ -228,6 +232,7 @@ final readonly class DefinitionService
                 'deleted_at' => $deleted ? date('Y-m-d H:i:s') : null,
                 'enabled' => 0,
             ], (int) $type['revision']);
+            $this->definitionCache?->invalidateAfterCommit();
             $events->record(new DomainEvent(
                 ModuleManifest::CODE . ($deleted ? '.deleted' : '.restored'),
                 ModuleManifest::CODE,

@@ -19,6 +19,7 @@ use Lemonade\Admin\Audit\AuditLogService;
 use Lemonade\Admin\Auth\AuthenticatedUser;
 use Lemonade\Cms\Content\CmsContentInput;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
+use Lemonade\Cms\ContentTypes\Public\PublishedRecordProjection;
 use Lemonade\Cms\ContentTypes\Record\RecordData;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Cms\ContentTypes\Tests\Integration\Support\ContentTypesIntegrationEnvironment;
@@ -118,6 +119,17 @@ final class PublishedRecordIntegrationTest extends TestCase
         $public = $this->getEnvironment()->createPublicReader();
         $publicCs = PublicLocaleResolution::route('cs', 'cs', '');
 
+        $cards = $public->items('integration', $publicCs, new PublishedRecordProjection(['select']), limit: 1);
+        self::assertCount(1, $cards);
+        self::assertSame(['select'], array_keys($cards[0]->getFields()));
+        self::assertSame('first', $cards[0]->getField('select')->getValue());
+        self::assertSame([], $public->items('integration', PublicLocaleResolution::route('cs', 'en', '')));
+        self::assertSame([], $public->items('integration', $publicCs, ranges: ['integer' => ['from' => '5']]));
+        $references = $public->references('integration', $publicCs, ids: [$id]);
+        self::assertSame('Integration record', $references[0]->getLabel());
+        self::assertSame([], $public->references('integration', $publicCs, ids: []));
+        self::assertSame([], $public->references('integration', $publicCs, ids: [$id + 1]));
+
         $publicRecord = $public->record('integration', $id, $publicCs);
 
         self::assertNotNull($publicRecord);
@@ -135,9 +147,12 @@ final class PublishedRecordIntegrationTest extends TestCase
             ranges: ['integer' => ['from' => '-100', 'to' => '100']],
             sortBy: 'integer',
             sortDirection: 'asc',
+            projection: new PublishedRecordProjection(['integer']),
         );
 
         self::assertSame(1, $searched->getTotal());
+        self::assertSame(['integer'], array_keys($searched->getItems()[0]->getFields()));
+        self::assertSame($publicRecord, $public->record('integration', $id, $publicCs));
         self::assertSame([$id], array_map(static fn($item): int => $item->getId(), $searched->getItems()));
 
         try {
@@ -186,6 +201,8 @@ final class PublishedRecordIntegrationTest extends TestCase
         $lifecycle->save(7, $id, CmsContentInput::fromEditor($translation), RecordData::fromEditor($translation));
         $disabledPublic = $this->getEnvironment()->createPublicReader(false);
 
+        self::assertSame(['cs' => $publicRecord->getPublicUrl()], $public->languageAlternatives('integration', $id, $publicEn));
+        self::assertSame([], $disabledPublic->languageAlternatives('integration', $id, $publicCs));
         self::assertSame([], iterator_to_array($disabledPublic->sitemapEntries($publicCs)));
         self::assertNull($disabledPublic->record('integration', $id, $publicCs));
         self::assertSame([], $disabledPublic->collection('integration', $publicCs)->getItems());
@@ -467,6 +484,27 @@ final class PublishedRecordIntegrationTest extends TestCase
                 $public->collection('integration', $publicCs, search: 'Cílový', searchRelations: ['related'])->getItems(),
             ),
         );
+
+        $matches = $public->summaries(
+            'integration',
+            $publicCs,
+            fields: ['text', 'integer', 'select'],
+            search: 'Cílový',
+            searchRelations: ['related'],
+        );
+        self::assertCount(1, $matches);
+        self::assertSame($id, $matches[0]->getId());
+        self::assertSame('Text', $matches[0]->getFields()['text']->getValue());
+        self::assertSame(4, $matches[0]->getFields()['integer']->getValue());
+        self::assertSame('first', $matches[0]->getFields()['select']->getValue());
+
+        $targetLifecycle->save(7, $targetId, CmsContentInput::fromEditor($publishedTarget), RecordData::fromEditor($publishedTarget));
+        self::assertCount(1, $public->summaries('integration', $publicCs, search: 'Cílový', searchRelations: ['related']));
+        $database->table('cms_content_record_translation')->whereIn('record_id', [$targetId, $secondTargetId])
+            ->update(['publication_state' => 1]);
+        self::assertSame([], $public->summaries('integration', $publicCs, search: 'Cílový', searchRelations: ['related']));
+        $database->table('cms_content_record_translation')->where('record_id', $secondTargetId)
+            ->update(['publication_state' => 2]);
 
         self::assertSame(
             [$id],

@@ -19,6 +19,7 @@ use Lemonade\Admin\File\FileReadModel;
 use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Public\PublishedRecord;
+use Lemonade\Cms\ContentTypes\Public\PublishedRecordProjection;
 use Lemonade\Cms\ContentTypes\Public\RepeatedFieldItem;
 use Lemonade\Cms\ContentTypes\Record\RecordFieldValue;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
@@ -64,13 +65,20 @@ final class PublishedRecordHydrator
      * @param list<PublishedRecordBaseRow> $rows
      * @return list<PublishedRecord>
      */
-    public function hydrate(RecordModule $type, array $rows, PublicLocaleResolution $locale): array
-    {
+    public function hydrate(
+        RecordModule $type,
+        array $rows,
+        PublicLocaleResolution $locale,
+        ?PublishedRecordProjection $projection = null,
+    ): array {
         if ($rows === []) {
             return [];
         }
 
         $language = $locale->getLocale() ?? throw new \LogicException('Missing public locale.');
+        if ($projection !== null) {
+            return $this->project($type, $rows, $locale, $language, $projection);
+        }
         $requestedRows = $rows;
         $rows = array_values(array_filter(
             $rows,
@@ -90,6 +98,60 @@ final class PublishedRecordHydrator
             fn(PublishedRecordBaseRow $row): PublishedRecord => $this->hydratedRecords[$type->id()][$language][$row->getId()],
             $requestedRows,
         );
+    }
+
+    /**
+     * Builds listing records independently of the complete detail record cache
+     *
+     * @param list<PublishedRecordBaseRow> $rows
+     * @return list<PublishedRecord>
+     */
+    private function project(
+        RecordModule $type,
+        array $rows,
+        PublicLocaleResolution $locale,
+        string $language,
+        PublishedRecordProjection $projection,
+    ): array {
+        $definitions = $this->catalog->getFieldsByCode($type);
+        $fields = [];
+        foreach (array_unique($projection->getFields()) as $code) {
+            $field = $definitions[$code] ?? null;
+            if ($field === null || $field->isArchived() || $this->fieldTypes->get($field->getKind())->storage() === null) {
+                throw new \InvalidArgumentException('Unknown scalar projection field: ' . $code);
+            }
+            $fields[] = $field;
+        }
+
+        $ids = [$type->id() => array_map(static fn(PublishedRecordBaseRow $row): int => $row->getId(), $rows)];
+        $values = $fields === [] ? [] : $this->loadFieldValues($ids, $language, [$type->id() => $fields]);
+        $usages = $projection->includesThumbnail() && $type->thumbnailEnabled()
+            ? ['thumbnail' => new PublishedRecordMediaUsage(['image'], 'thumbnail', null)]
+            : [];
+        $media = [];
+        if ($usages !== []) {
+            $thumbnailIds = [];
+            foreach ($rows as $row) {
+                if ($row->isThumbnailShown()) {
+                    $thumbnailIds[] = $row->getId();
+                }
+            }
+            if ($thumbnailIds !== []) {
+                $media = $this->loadMedia([$type->id() => $type], [$type->id() => $thumbnailIds], [$type->id() => $usages]);
+            }
+        }
+
+        return array_map(fn(PublishedRecordBaseRow $row): PublishedRecord => $this->createRecord(
+            type: $type,
+            row: $row,
+            locale: $locale,
+            values: $values[$row->getId()] ?? [],
+            typeRepeaters: [],
+            repeaterItems: [],
+            media: $media[$row->getId()] ?? [],
+            mediaUsages: $usages,
+            tags: [],
+        ), $rows);
     }
 
     /**
@@ -114,7 +176,7 @@ final class PublishedRecordHydrator
             return;
         }
 
-        $fieldsByType = $this->fieldsForTypes($types, array_keys($recordIdsByType));
+        $fieldsByType = $this->catalog->getFieldsForTypes(array_keys($recordIdsByType));
         $repeatersByType = $this->repeaterDefinitionsByType($fieldsByType);
         $values = $this->loadFieldValues($recordIdsByType, $language, $fieldsByType);
         $repeaterItems = $this->loadRepeaterItems($recordIdsByType, $language, $repeatersByType);
@@ -161,23 +223,6 @@ final class PublishedRecordHydrator
         }
 
         return $recordIdsByType;
-    }
-
-    /**
-     * Resolves field definitions once for each type being hydrated
-     *
-     * @param array<int,RecordModule> $types
-     * @param list<int> $typeIds
-     * @return array<int,list<PublishedRecordFieldDefinition>>
-     */
-    private function fieldsForTypes(array $types, array $typeIds): array
-    {
-        $fieldsByType = [];
-        foreach ($typeIds as $typeId) {
-            $fieldsByType[$typeId] = $this->catalog->getFields($types[$typeId]);
-        }
-
-        return $fieldsByType;
     }
 
     /**
@@ -255,7 +300,7 @@ final class PublishedRecordHydrator
             foreach ($this->files->listForEntitiesUsages($type->code(), $typeRecordIds, array_keys($usages)) as $file) {
                 $usage = $usages[$file->usage()];
 
-                if ($usage->getKind() !== $file->kind()) {
+                if (!$usage->acceptsKind($file->kind())) {
                     continue;
                 }
 
@@ -363,8 +408,6 @@ final class PublishedRecordHydrator
             }
         }
 
-        $recordTags = $row->areTagsShown() ? $tags : [];
-
         return new PublishedRecord(
             id: $row->getId(),
             typeCode: $type->typeCode(),
@@ -375,11 +418,11 @@ final class PublishedRecordHydrator
             publicUrl: $url,
             fields: $recordFields,
             repeatedFields: $repeatedFields,
-            thumbnail: $row->isThumbnailShown() ? ($systemFiles['thumbnail'][0] ?? null) : null,
+            thumbnail: $systemFiles['thumbnail'][0] ?? null,
             gallery: $systemFiles['gallery'] ?? [],
             attachments: $systemFiles['attachment'] ?? [],
             fieldFiles: $fieldFiles,
-            tags: $recordTags,
+            tags: $tags,
             pageTitle: $row->getPageTitle(),
             metaDescription: $row->getMetaDescription(),
             authorName: $row->getAuthorName(),
@@ -390,6 +433,7 @@ final class PublishedRecordHydrator
             showThumbnail: $row->isThumbnailShown(),
             showReadingTime: $row->isReadingTimeShown(),
             showTags: $row->areTagsShown(),
+            keywords: $row->getKeywords(),
         );
     }
 
@@ -403,22 +447,22 @@ final class PublishedRecordHydrator
         $usages = [];
 
         if ($type->thumbnailEnabled()) {
-            $usages['thumbnail'] = new PublishedRecordMediaUsage('image', 'thumbnail', null);
+            $usages['thumbnail'] = new PublishedRecordMediaUsage(['image'], 'thumbnail', null);
         }
 
         if ($type->galleryEnabled()) {
-            $usages['gallery'] = new PublishedRecordMediaUsage('image', 'gallery', null);
+            $usages['gallery'] = new PublishedRecordMediaUsage(['image'], 'gallery', null);
         }
 
         if ($type->attachmentsEnabled()) {
-            $usages['attachment'] = new PublishedRecordMediaUsage('file', 'attachment', null);
+            $usages['attachment'] = new PublishedRecordMediaUsage(['file', 'image'], 'attachment', null);
         }
 
         foreach ($this->catalog->getFields($type) as $field) {
             $definition = $this->fieldTypes->mediaDefinition($type->code(), $field->toModelDefinition());
 
             if ($definition !== null) {
-                $usages[$definition->usage()] = new PublishedRecordMediaUsage($definition->kind(), null, $field->getCode());
+                $usages[$definition->usage()] = new PublishedRecordMediaUsage([$definition->kind()], null, $field->getCode());
             }
         }
 

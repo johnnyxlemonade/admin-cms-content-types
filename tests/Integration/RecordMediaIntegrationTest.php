@@ -24,6 +24,7 @@ use Lemonade\Admin\Presentation\Models\AdminFileModel;
 use Lemonade\Cms\Content\CmsContentInput;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Cms\ContentTypes\Models\RecordModel;
+use Lemonade\Cms\ContentTypes\Public\PublishedRecordProjection;
 use Lemonade\Cms\ContentTypes\Record\RecordData;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Cms\ContentTypes\Record\RecordValues;
@@ -377,11 +378,16 @@ final class RecordMediaIntegrationTest extends TestCase
         $thumbnailId = $files->createIdentity($module->code(), $id, 'thumbnail', 'image');
         $files->updateImageSource($thumbnailId, 'replacement', 'v2', new ImageOriginalMetadata('thumbnail.png', ImageFormat::Png, 12, 2, 2));
 
-        self::assertSame($thumbnailId, $this->getEnvironment()->createPublicReader()->record(
-            'integration',
-            $id,
-            $locale,
-        )?->getThumbnail()?->id());
+        $reader = $this->getEnvironment()->createPublicReader();
+        $card = $reader->items('integration', $locale, new PublishedRecordProjection([], thumbnail: true))[0];
+        self::assertSame($thumbnailId, $card->getThumbnail()?->id());
+        self::assertSame([], $card->getGallery());
+        self::assertSame([], $card->getAttachments());
+        self::assertNull($reader->items('integration', $locale, new PublishedRecordProjection([]))[0]->getThumbnail());
+        $detail = $reader->record('integration', $id, $locale);
+        self::assertNotNull($detail);
+        self::assertCount(2, $detail->getGallery());
+        self::assertSame($attachmentId, $detail->getAttachments()[0]->id());
         $this->expectException(InvalidArgumentException::class);
         $record->getFieldFiles('missing');
     }
