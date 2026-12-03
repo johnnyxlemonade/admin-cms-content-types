@@ -5,9 +5,9 @@
   "license": "Apache-2.0",
   "require": {
     "php": ">=8.3",
-    "johnnyxlemonade/cms-core": "dev-main",
-    "johnnyxlemonade/framework": "dev-main",
-    "johnnyxlemonade/admin-platform": "dev-main",
+    "johnnyxlemonade/cms-core": "^1.0",
+    "johnnyxlemonade/framework": "^1.0",
+    "johnnyxlemonade/admin-platform": "^1.0",
     "psr/http-message": "^2.0"
   },
   "autoload": {
@@ -49,7 +49,5 @@
     "platform": {
       "php": "8.3.0"
     }
-  },
-  "minimum-stability": "dev",
-  "prefer-stable": true
+  }
 }
