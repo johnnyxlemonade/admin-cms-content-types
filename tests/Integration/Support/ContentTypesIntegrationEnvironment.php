@@ -35,6 +35,7 @@ use Lemonade\Cms\ContentTypes\CmsContentTypesServiceProvider;
 use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Field\FieldValidation;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRecordRelations;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaterFieldLayout;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaters;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSortOrder;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSystemMedia;
@@ -161,6 +162,7 @@ final readonly class ContentTypesIntegrationEnvironment
             new AddContentTypeTagsAndRoutePrefixes(),
             new AddContentRecordRelations(),
             new AddContentRepeaters(),
+            new AddContentRepeaterFieldLayout(),
         ] as $migration) {
             $migration->up($this->schema);
         }
@@ -268,11 +270,11 @@ final readonly class ContentTypesIntegrationEnvironment
      */
     public function createPublicReader(bool $enabled = true): PublishedRecordReadModel
     {
-        $modules = new class ($enabled) implements PublicModuleStateResolverInterface {
+        $modules = new readonly class ($enabled) implements PublicModuleStateResolverInterface {
             /**
              * Keeps module availability explicit for each reader
              */
-            public function __construct(private readonly bool $enabled) {}
+            public function __construct(private bool $enabled) {}
 
             public function isDiscoveredInstalledAndEnabled(string $moduleCode): bool
             {

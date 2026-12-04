@@ -175,7 +175,7 @@ final readonly class DefinitionValidation
      * @param array{fields:list<array<string,mixed>>,rows:list<array<string,mixed>>} $definition
      * @param list<array<string,mixed>> $storedFields
      * @param list<array<string,mixed>> $storedRows
-     * @return list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int}>,row:int|null}>
+     * @return list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>,row:int|null}>
      */
     public function prepare(array $definition, array $storedFields, array $storedRows): array
     {
@@ -250,7 +250,7 @@ final readonly class DefinitionValidation
      * Validates the intentionally small child schema supported by repeaters
      *
      * @param list<array<string,mixed>> $stored
-     * @return list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int}>
+     * @return list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>
      */
     private function repeaterFields(mixed $input, array $stored): array
     {
@@ -261,7 +261,10 @@ final readonly class DefinitionValidation
         $seenIds = [];
         $codes = [];
         $children = [];
-        foreach ($input as $child) {
+        $rowWidths = [];
+        $closedRows = [];
+        $previousRow = null;
+        foreach ($input as $position => $child) {
             if (!is_array($child)) {
                 $this->fail('definition', 'repeater_fields');
             }
@@ -287,6 +290,28 @@ final readonly class DefinitionValidation
             if (isset($codes[$identity['code']])) {
                 $this->fail('definition', 'duplicate');
             }
+            $rowId = $child['row_id'] ?? null;
+            $span = $child['span'] ?? 12;
+            if (($rowId !== null && (!is_int($rowId) || $rowId < 0 || $rowId > 1000000))
+                || !is_int($span)
+                || $span < 1
+                || $span > 12) {
+                $this->fail('definition', 'layout');
+            }
+            $row = $rowId === null ? 'child:' . $position : 'row:' . $rowId;
+            if ($row !== $previousRow) {
+                if (isset($closedRows[$row])) {
+                    $this->fail('definition', 'layout');
+                }
+                if ($previousRow !== null) {
+                    $closedRows[$previousRow] = true;
+                }
+                $previousRow = $row;
+            }
+            $rowWidths[$row] = ($rowWidths[$row] ?? 0) + $span;
+            if ($rowWidths[$row] > 12) {
+                $this->fail('definition', 'layout');
+            }
             $codes[$identity['code']] = true;
             $children[] = [
                 'id' => $id,
@@ -295,6 +320,8 @@ final readonly class DefinitionValidation
                 'kind' => $kind,
                 'required' => $this->values->boolean($child, 'required'),
                 'localized' => $this->values->boolean($child, 'localized'),
+                'row_id' => $rowId,
+                'span' => $span,
             ];
         }
 
@@ -327,8 +354,8 @@ final readonly class DefinitionValidation
      * @param list<array<string,mixed>> $rows
      * @param list<array<string,mixed>> $storedRows
      * @param array<string,int> $keys
-     * @param list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int}>,row:int|null}> $prepared
-     * @return list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int}>,row:int|null}>
+     * @param list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>,row:int|null}> $prepared
+     * @return list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>,row:int|null}>
      */
     private function layout(array $rows, array $storedRows, array $keys, array $prepared): array
     {

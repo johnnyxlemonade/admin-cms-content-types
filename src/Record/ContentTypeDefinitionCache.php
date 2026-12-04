@@ -37,7 +37,7 @@ use Throwable;
  */
 final readonly class ContentTypeDefinitionCache
 {
-    private const string KEY = 'cms.content-types.catalog.v2';
+    private const string KEY = 'cms.content-types.catalog.v3';
 
     private const string LOG_SOURCE = 'cms.content-types.catalog';
 

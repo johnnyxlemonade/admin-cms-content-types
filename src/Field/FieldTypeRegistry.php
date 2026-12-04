@@ -274,6 +274,8 @@ final readonly class FieldTypeRegistry
                 'kind' => (string) $child['kind'],
                 'required' => (int) $child['required'],
                 'localized' => (int) $child['localized'],
+                'row_id' => isset($child['row_id']) ? (int) $child['row_id'] : null,
+                'span' => (int) ($child['span'] ?? 12),
             ], array_values(array_filter(
                 $field['children'],
                 static fn(array $child): bool => $child['archived_at'] === null,

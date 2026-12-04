@@ -23,6 +23,7 @@ use Lemonade\Admin\Module\Contract\AdminModuleDefinitionInterface;
 use Lemonade\Admin\Modules\Manifest\ModuleManifestInterface;
 use Lemonade\Admin\Modules\Migration\ModuleMigrationManifestInterface;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRecordRelations;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaterFieldLayout;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaters;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSortOrder;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSystemMedia;
@@ -70,6 +71,7 @@ final readonly class ModuleManifest implements ModuleManifestInterface, ModuleMi
             AddContentRecordRelations::class,
             AddContentRepeaters::class,
             AddContentTypeSortOrder::class,
+            AddContentRepeaterFieldLayout::class,
         ];
     }
 

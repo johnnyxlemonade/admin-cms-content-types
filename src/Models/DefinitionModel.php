@@ -339,7 +339,7 @@ final class DefinitionModel
     /**
      * Synchronizes child definitions without deleting historical values
      *
-     * @param list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int}> $children
+     * @param list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id?:int|null,span?:int}> $children
      */
     public function saveRepeaterFields(int $fieldId, array $children): void
     {
@@ -357,6 +357,8 @@ final class DefinitionModel
                 'kind' => $child['kind'],
                 'required' => $child['required'],
                 'localized' => $child['localized'],
+                'row_id' => $child['row_id'] ?? null,
+                'span' => $child['span'] ?? 12,
                 'sort_order' => $position,
                 'archived_at' => null,
                 'updated_at' => $now,
