@@ -19,9 +19,11 @@ use Lemonade\Admin\Cms\Content\CmsDisplaySettings;
 use Lemonade\Admin\Editor\AdminEditor\AdminEditorBuilder;
 use Lemonade\Admin\Editor\AdminEditor\AdminEditorDefinition;
 use Lemonade\Admin\Editor\AdminEditor\Field\Field;
+use Lemonade\Admin\Editor\AdminEditor\Field\SelectField;
 use Lemonade\Admin\Editor\AdminEditor\Header\AdminEditorHeaderContextDefinition;
 use Lemonade\Admin\Editor\AdminEditor\Layout\AdminEditorSidebarDefinition;
 use Lemonade\Admin\Editor\AdminEditor\Layout\AdminEditorTab;
+use Lemonade\Admin\Editor\AdminEditor\Layout\AdminEditorTabsBlock;
 use Lemonade\Admin\Editor\AdminEditor\Layout\CmsEditorHeader;
 use Lemonade\Admin\Editor\AdminEditor\Layout\CmsEditorSaveBar;
 use Lemonade\Admin\Editor\AdminEditor\Layout\CmsMediaSection;
@@ -57,7 +59,7 @@ final readonly class RecordEditorDefinition
     /**
      * Creates the record editor with localized metadata and custom fields
      *
-     * @param array<string,mixed> $article
+     * @param array<string,mixed> $record
      * @param array<int,string> $ownerOptions
      * @param array<int,AdminFileUploadCollection> $mediaUploads
      * @param list<string> $tagOptions
@@ -65,7 +67,7 @@ final readonly class RecordEditorDefinition
      * @param array<string,string> $errors
      */
     public function create(
-        array $article,
+        array $record,
         string $contentLocale,
         bool $canPublish,
         bool $canAssignOwner = false,
@@ -81,7 +83,7 @@ final readonly class RecordEditorDefinition
         array $errors = [],
     ): AdminEditorDefinition {
         $segment = $this->module->segment();
-        $params = ['module' => $segment, 'id' => (int) $article['id'], 'locale' => $contentLocale];
+        $params = ['module' => $segment, 'id' => (int) $record['id'], 'locale' => $contentLocale];
         $builder = AdminEditorBuilder::create($this->module->code())
             ->form(new AdminActionFormDefinition(
                 id: 'content-record-editor',
@@ -98,13 +100,13 @@ final readonly class RecordEditorDefinition
             ))
             ->saveBar(CmsEditorSaveBar::create());
 
-        $translation = $article['translations'][0] ?? [];
+        $translation = $record['translations'][0] ?? [];
         $publicationState = (int) ($translation['publication_state'] ?? 0);
         $title = Field::text('title', labelKey: 'records.fields.title')
             ->required()
             ->help('', 'admin.cms_validation.required_help')
             ->placeholder('', 'admin.datagrid.untitled')
-            ->attributes(['maxlength' => '180'] + CmsPublicationSection::requiredAttributes($publicationState, $canPublish));
+            ->attributes(['maxlength' => (string) RecordModule::TITLE_MAXIMUM_LENGTH] + CmsPublicationSection::requiredAttributes($publicationState, $canPublish));
         $author = Field::text('author_name', labelKey: 'records.fields.author_name')->attributes(['maxlength' => '255']);
         $contentColumns = [
             new FieldColumn($title, md: 12),
@@ -118,7 +120,7 @@ final readonly class RecordEditorDefinition
             new FieldGroupBlock($contentColumns),
         ];
         $contentFields = $this->contentFields(
-            articleId: (int) $article['id'],
+            recordId: (int) $record['id'],
             locale: $contentLocale,
             publicationState: $publicationState,
             canPublish: $canPublish,
@@ -138,11 +140,22 @@ final readonly class RecordEditorDefinition
             labelKey: 'records.editor.tabs.content',
             default: true,
         ));
-        $builder->tab(SeoSection::tab(
-            pathPrefix: $this->pathPrefix((string) ($translation['canonical_path'] ?? ''), $contentLocale),
+        $seoTab = SeoSection::tabForCapabilities(
+            pathPrefix: $this->pathPrefix(
+                recordId: (int) $record['id'],
+                canonicalPath: (string) ($translation['canonical_path'] ?? ''),
+                locale: $contentLocale,
+            ),
             autoGenerateUrl: trim((string) ($translation['canonical_path'] ?? '')) === '',
-        ));
-        $builder->tab(CmsDisplaySettings::tab());
+            seoEnabled: $this->module->seoEnabled(),
+            canonicalUrlEnabled: $this->module->canonicalUrlEnabled(),
+        );
+        if ($seoTab !== null) {
+            $builder->tab($seoTab);
+        }
+        if ($this->module->displaySettingsEnabled()) {
+            $builder->tab(CmsDisplaySettings::tab());
+        }
         if ($this->module->galleryEnabled()) {
             $builder->tab(CmsMediaSection::gallery('records', $galleryUpload));
         }
@@ -155,7 +168,7 @@ final readonly class RecordEditorDefinition
         if ($publication !== null) {
             $sidebar[] = $publication;
         }
-        $sidebar[] = CmsOwnershipSection::create('records', $article, $canAssignOwner, $ownerOptions);
+        $sidebar[] = CmsOwnershipSection::create('records', $record, $canAssignOwner, $ownerOptions);
         $thumbnail = $this->module->thumbnailEnabled() ? CmsMediaSection::thumbnail('records', $thumbnailUpload) : null;
         if ($thumbnail !== null) {
             $sidebar[] = $thumbnail;
@@ -167,10 +180,16 @@ final readonly class RecordEditorDefinition
     /**
      * Returns the displayed directory for the current or next canonical URL
      */
-    private function pathPrefix(string $canonicalPath, string $locale): string
+    private function pathPrefix(int $recordId, string $canonicalPath, string $locale): string
     {
         $canonicalPath = trim($canonicalPath, '/');
-        $prefix = $canonicalPath === '' ? $this->module->routePrefix($locale) : dirname($canonicalPath);
+        if ($canonicalPath === '') {
+            $prefix = $this->module->routeBaseRelationFieldId() === null
+                ? $this->module->routePrefix($locale)
+                : ($this->values->findStoredPath($recordId, $locale) ?? '');
+        } else {
+            $prefix = dirname($canonicalPath);
+        }
         if ($prefix === '.') {
             $prefix = '';
         }
@@ -184,7 +203,7 @@ final readonly class RecordEditorDefinition
      * @param array<string,string> $errors
      */
     private function contentFields(
-        int $articleId,
+        int $recordId,
         string $locale,
         int $publicationState,
         bool $canPublish,
@@ -194,48 +213,25 @@ final readonly class RecordEditorDefinition
         array $errors,
     ): ?SectionBlock {
         $rows = [];
+        $rowTabs = [];
+        $tabs = [];
+        $errorTabId = null;
+        $tabbedLayout = true;
         $presenceFields = [];
-        $relationOptions = $this->values->relationOptionsWithInput($articleId, $locale, $oldInput);
-        $repeaterItems = $this->values->repeaterEditorItems($articleId, $locale, $oldInput);
+        $relationOptions = $this->values->relationOptionsWithInput($recordId, $locale, $oldInput);
+        $repeaterItems = $this->values->repeaterEditorItems($recordId, $locale, $oldInput);
         foreach ($this->values->activeFields() as $definition) {
             if ($definition['kind'] === 'relation') {
                 $fieldId = (int) $definition['id'];
-                $multiple = (int) $definition['relation_multiple'] === 1;
-                $required = (int) $definition['required'] === 1;
-                $options = $relationOptions[$fieldId] ?? [];
-                $attributes = [
-                    'data-lemonade-select' => true,
-                    'data-lemonade-option-source' => 'async',
-                    'data-lemonade-source' => $this->urls->route('admin.cms.content-types.relation-options', [
-                        'field' => $fieldId, 'locale' => $locale, 'source' => $articleId,
-                    ]),
-                    'data-lemonade-min-length' => '0',
-                    'id' => (string) ($definition['html_id'] ?? 'field-' . $definition['code']),
-                ];
-                if ($multiple) {
-                    $attributes['data-lemonade-ordered'] = true;
-                } else {
-                    $attributes['data-lemonade-clearable'] = true;
-                    $options = ['' => ''] + $options;
-                }
-                if (($definition['css_class'] ?? '') !== '') {
-                    $attributes['class'] = (string) $definition['css_class'];
-                }
-                if ($required) {
-                    $attributes += CmsPublicationSection::requiredAttributes(
-                        state: $publicationState,
-                        canPublish: $canPublish,
-                        globallyRequired: $otherPublishedLocale,
-                        messageKey: 'content-types.validation.required',
-                    );
-                }
-                $field = Field::select('field_' . $fieldId, (string) $definition['name'])
-                    ->help((string) ($definition['help'] ?? ''))
-                    ->options($options)
-                    ->optionLabelKeys(['' => 'records.fields.empty_value'])
-                    ->multiple($multiple)
-                    ->required($required)
-                    ->attributes($attributes);
+                $field = $this->relationField(
+                    definition: $definition,
+                    options: $relationOptions[$fieldId] ?? [],
+                    recordId: $recordId,
+                    locale: $locale,
+                    publicationState: $publicationState,
+                    canPublish: $canPublish,
+                    otherPublishedLocale: $otherPublishedLocale,
+                );
                 $presenceFields[] = Field::hidden('field_' . $fieldId . '_present')->defaultValue('1');
             } elseif (FieldTypeRegistry::isRepeater((string) $definition['kind'])) {
                 $fieldId = (int) $definition['id'];
@@ -244,7 +240,7 @@ final readonly class RecordEditorDefinition
                     'items' => $repeaterItems[$fieldId] ?? [],
                     'errors' => isset($errors['field_' . $fieldId]) ? [$errors['field_' . $fieldId]] : [],
                     'moduleCode' => $this->module->code(),
-                    'recordId' => $articleId,
+                    'recordId' => $recordId,
                     'publicationState' => $publicationState,
                     'canPublish' => $canPublish,
                     'otherPublishedLocale' => $otherPublishedLocale,
@@ -270,15 +266,117 @@ final readonly class RecordEditorDefinition
                 $field,
                 md: (int) $definition['span'],
             );
+            $tabId = $definition['layout_tab_id'] === null ? null : (int) $definition['layout_tab_id'];
+            if ($tabId === null) {
+                $tabbedLayout = false;
+            } else {
+                $rowTabs[(int) $definition['row_id']] = $tabId;
+                $tabs[$tabId] = [
+                    'name' => (string) $definition['layout_tab_name'],
+                    'sort_order' => (int) $definition['layout_tab_sort_order'],
+                ];
+                if ($errorTabId === null && isset($errors['field_' . $definition['id']])) {
+                    $errorTabId = $tabId;
+                }
+            }
         }
         if ($rows === []) {
             return null;
         }
 
+        $blocks = [...$presenceFields];
+        if ($tabbedLayout && $tabs !== []) {
+            uasort($tabs, static fn(array $left, array $right): int => $left['sort_order'] <=> $right['sort_order']);
+            $rowsByTab = [];
+            foreach ($rows as $rowId => $columns) {
+                $rowsByTab[$rowTabs[$rowId]][$rowId] = $columns;
+            }
+            $defaultTabId = $errorTabId ?? array_key_first($tabs);
+            $editorTabs = [];
+            foreach ($tabs as $tabId => $tab) {
+                $tabRows = $rowsByTab[$tabId] ?? [];
+                if ($tabRows === []) {
+                    continue;
+                }
+                $editorTabs[] = new AdminEditorTab(
+                    id: 'layout-' . $tabId,
+                    label: $tab['name'],
+                    blocks: array_map(
+                        static fn(array $columns): FieldGroupBlock => new FieldGroupBlock($columns),
+                        array_values($tabRows),
+                    ),
+                    default: $tabId === $defaultTabId,
+                );
+            }
+            $blocks[] = new AdminEditorTabsBlock('content-fields', $editorTabs);
+        } else {
+            $blocks = [
+                ...$blocks,
+                ...array_map(
+                    static fn(array $columns): FieldGroupBlock => new FieldGroupBlock($columns),
+                    array_values($rows),
+                ),
+            ];
+        }
+
         return new SectionBlock(
             id: 'content-fields',
-            blocks: [...$presenceFields, ...array_map(static fn(array $columns): FieldGroupBlock => new FieldGroupBlock($columns), array_values($rows))],
+            blocks: $blocks,
             descriptionKey: 'records.editor.required_for_publication',
         );
+    }
+
+    /**
+     * @param array<string,mixed> $definition
+     * @param array<int,string> $options
+     */
+    private function relationField(
+        array $definition,
+        array $options,
+        int $recordId,
+        string $locale,
+        int $publicationState,
+        bool $canPublish,
+        bool $otherPublishedLocale,
+    ): SelectField {
+        $fieldId = (int) $definition['id'];
+        $multiple = (int) $definition['relation_multiple'] === 1;
+        $required = (int) $definition['required'] === 1;
+        $attributes = [
+            'data-lemonade-select' => true,
+            'data-lemonade-option-source' => 'async',
+            'data-lemonade-source' => $this->urls->route('admin.cms.content-types.relation-options', [
+                'field' => $fieldId,
+                'locale' => $locale,
+                'source' => $recordId,
+            ]),
+            'data-lemonade-min-length' => '0',
+            'id' => (string) ($definition['html_id'] ?? 'field-' . $definition['code']),
+        ];
+        if ($multiple) {
+            $attributes['data-lemonade-ordered'] = true;
+        } else {
+            $attributes['data-lemonade-clearable'] = true;
+            $options = ['' => ''] + $options;
+        }
+        if (($definition['css_class'] ?? '') !== '') {
+            $attributes['class'] = (string) $definition['css_class'];
+        }
+        if ($required) {
+            $attributes += CmsPublicationSection::requiredAttributes(
+                state: $publicationState,
+                canPublish: $canPublish,
+                globallyRequired: $otherPublishedLocale,
+                messageKey: 'content-types.validation.required',
+            );
+        }
+
+        return Field::select('field_' . $fieldId, (string) $definition['name'])
+            ->help((string) ($definition['help'] ?? ''))
+            ->options($options)
+            ->optionLabelKeys(['' => 'records.fields.empty_value'])
+            ->multiple($multiple)
+            ->required($required)
+            ->attributes($attributes);
     }
 }

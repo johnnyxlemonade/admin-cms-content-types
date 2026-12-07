@@ -14,8 +14,7 @@ declare(strict_types=1);
 
 namespace Lemonade\Cms\ContentTypes\Tests\Unit;
 
-use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
+use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Framework\Database\Connection\ConnectionInterface;
 use Lemonade\Framework\Database\Database;
 use Lemonade\Framework\Database\DatabaseDriverInterface;
@@ -25,7 +24,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Verifies dynamic module ordering for Admin navigation
  */
-final class RecordModelModulesTest extends TestCase
+final class DefinitionModelModulesTest extends TestCase
 {
     /**
      * Orders modules by the system position and stable identifier fallback
@@ -74,7 +73,7 @@ final class RecordModelModulesTest extends TestCase
      * @param list<array<string,mixed>> $rows
      * @param list<string> $queries
      */
-    private function model(array $rows, array &$queries): RecordModel
+    private function model(array $rows, array &$queries): DefinitionModel
     {
         $prefixResult = self::createStub(DatabaseResultInterface::class);
         $prefixResult->method('result_array')->willReturn([]);
@@ -90,6 +89,6 @@ final class RecordModelModulesTest extends TestCase
         });
         $database = new Database(self::createStub(ConnectionInterface::class), $driver);
 
-        return new RecordModel($database, new FieldTypeRegistry([]));
+        return new DefinitionModel(database: $database);
     }
 }

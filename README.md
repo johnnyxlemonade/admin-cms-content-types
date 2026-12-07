@@ -10,10 +10,12 @@ the standard editor and DataGrid. The host renders published content.
 
 ## Features
 
-- Visual layout with localized fields, validation and defaults.
+- Visual row layout with optional organizational tabs, localized fields, validation, defaults and unique values.
 - Text, rich text, numbers, dates, booleans, selects, media, relations and repeaters.
-- Drafts, publication, SEO, ownership and audit history.
-- Optional thumbnail, gallery, attachments, localized tags and canonical URLs.
+- Drafts, publication, ownership and audit history.
+- Independently optional canonical URLs, SEO metadata and display settings.
+- Static or single-relation canonical URL base paths.
+- Optional thumbnail, gallery, attachments and localized tags.
 
 ## Requirements
 
@@ -34,8 +36,24 @@ to the appropriate roles. For the Builder, grant `cms.content-types.view` and
 ## Usage
 
 Open `<admin-base>/cms/content-types` to define a type. Enabled types appear in
-the **Content** menu. Enable media and tags per type. Turning off a capability
-or archiving a field keeps its data. Localized URL prefixes apply to new paths.
+the **Content** menu. Enable system features, media and tags per type. Turning
+off a capability or archiving a field keeps its data. Disabling public URLs
+stops new route creation and explicit URL changes without deleting existing
+routes. A URL base can be a localized static prefix or the active canonical path
+of a record selected by a single relation field in the same locale. Relation
+bases do not fall back to another locale and never rewrite existing routes.
+Record titles support up to 255 characters; SEO titles and URL segments retain
+their independent limits.
+
+Field Builder tabs organize dynamic rows inside the record editor's **Content**
+tab. They do not change field codes, localization, stored values or the public
+record API. A type without custom tabs keeps the original flat field layout.
+
+Text, integer, decimal, date, datetime and select fields can require unique
+non-empty values. Localized fields are unique within one locale; non-localized
+fields are unique across all records. Draft and soft-deleted records also
+reserve their values. Enabling uniqueness validates existing data first, and
+unique fields cannot define a non-empty default value.
 
 ## Published records
 

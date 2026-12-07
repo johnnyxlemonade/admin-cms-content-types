@@ -50,7 +50,7 @@ abstract class DefinitionServiceTestCase extends DefinitionTestCase
      * Supplies explicit persisted rows and permissions without simulating transactional storage
      *
      * @param list<string> $permissions
-     * @param array{id:int,code:string,name:string,sort_order:int,revision:int,enabled:int,deleted_at:string|null}|null $type
+     * @param array{id:int,code:string,name:string,sort_order:int,revision:int,enabled:int,deleted_at:string|null,route_base_relation_field_id?:int|null}|null $type
      * @param list<array<string,mixed>> $fields
      * @param list<array<string,mixed>> $layoutRows
      */
@@ -60,6 +60,11 @@ abstract class DefinitionServiceTestCase extends DefinitionTestCase
         array $fields = [],
         array $layoutRows = [],
     ): DefinitionService {
+        $type = $type === null ? null : $type + ['route_base_relation_field_id' => null];
+        $fields = array_map(
+            static fn(array $field): array => $field + ['row_id' => null],
+            $fields,
+        );
         $driver = self::createStub(DatabaseDriverInterface::class);
         $driver->method('protect_identifiers')->willReturnArgument(0);
         $driver->method('escape')->willReturnArgument(0);

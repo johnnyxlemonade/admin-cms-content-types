@@ -28,7 +28,6 @@ use Lemonade\Cms\ContentTypes\DefinitionService;
 use Lemonade\Cms\ContentTypes\DefinitionValidation;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSortOrder;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
 use Lemonade\Cms\ContentTypes\Record\ContentTypeDefinitionCache;
 use Lemonade\Cms\ContentTypes\Tests\Integration\Support\ContentTypesIntegrationEnvironment;
@@ -123,17 +122,16 @@ final class ContentTypeDefinitionCacheIntegrationTest extends TestCase
         $input['route_prefix_en'] = 'english/archive';
         $input['definition'] = json_encode(['fields' => $fields, 'rows' => [
             ['columns' => [['field' => 'link', 'span' => 4], ['field' => 'items', 'span' => 4], ['field' => 'choice', 'span' => 4]]],
-        ]], JSON_THROW_ON_ERROR);
+        ], 'tabs' => []], JSON_THROW_ON_ERROR);
         $builder->save($typeId, $input);
 
         $storedFields = (new DefinitionModel($this->getEnvironment()->getDatabase()))->fields($typeId);
         foreach ([6, 1] as $expectedQueries) {
             $this->getEnvironment()->getInstrumentation()->collect(function (DatabaseMeasurements $measurements) use ($typeId, $expectedQueries, $storedFields): void {
                 $scope = $this->getContainer()->beginScope(ScopeKind::Request);
-                $records = $scope->get(RecordModel::class);
                 $definitions = $scope->get(DefinitionModel::class);
                 self::assertSame(0, $measurements->queryCount());
-                self::assertSame('english/archive', $records->modules()[0]->routePrefix('en'));
+                self::assertSame('english/archive', $definitions->modules()[0]->routePrefix('en'));
                 $fields = $definitions->fieldsForTypes([$typeId])[$typeId];
                 self::assertSame($storedFields, $fields);
                 self::assertSame($typeId, (int) $fields[0]['relation_target_type_id']);
@@ -228,7 +226,7 @@ final class ContentTypeDefinitionCacheIntegrationTest extends TestCase
     {
         return [
             'name' => 'Archive', 'code' => 'archive', 'description' => 'Collection',
-            'sort_order' => 1, 'enabled' => 1, 'definition' => '{"fields":[],"rows":[]}',
+            'sort_order' => 1, 'enabled' => 1, 'definition' => '{"fields":[],"rows":[],"tabs":[]}',
         ];
     }
 

@@ -22,9 +22,13 @@ use Lemonade\Admin\Module\AdminNavigationGroup;
 use Lemonade\Admin\Module\Contract\AdminModuleDefinitionInterface;
 use Lemonade\Admin\Modules\Manifest\ModuleManifestInterface;
 use Lemonade\Admin\Modules\Migration\ModuleMigrationManifestInterface;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentFieldUniqueValues;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentLayoutTabs;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRecordRelations;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaterFieldLayout;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaters;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeOptionalSystemFeatures;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeRelationRouteBase;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSortOrder;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSystemMedia;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeTagsAndRoutePrefixes;
@@ -32,6 +36,7 @@ use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeThumbnail;
 use Lemonade\Cms\ContentTypes\Migrations\CreateContentFieldDefinitions;
 use Lemonade\Cms\ContentTypes\Migrations\CreateContentRecords;
 use Lemonade\Cms\ContentTypes\Migrations\CreateContentTypes;
+use Lemonade\Cms\ContentTypes\Migrations\ExpandContentRecordTitle;
 use Lemonade\Framework\Database\Migration\MigrationInterface;
 
 /**
@@ -72,6 +77,11 @@ final readonly class ModuleManifest implements ModuleManifestInterface, ModuleMi
             AddContentRepeaters::class,
             AddContentTypeSortOrder::class,
             AddContentRepeaterFieldLayout::class,
+            AddContentTypeOptionalSystemFeatures::class,
+            ExpandContentRecordTitle::class,
+            AddContentTypeRelationRouteBase::class,
+            AddContentLayoutTabs::class,
+            AddContentFieldUniqueValues::class,
         ];
     }
 

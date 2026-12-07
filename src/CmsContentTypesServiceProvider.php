@@ -26,6 +26,7 @@ use Lemonade\Admin\Routing\AdminRouteRegistrarRegistry;
 use Lemonade\Cms\ContentTypes\DataGrid\ContentTypesDataGrid;
 use Lemonade\Cms\ContentTypes\Editor\ContentTypesEditor;
 use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
+use Lemonade\Cms\ContentTypes\Field\UniqueValueIdentity;
 use Lemonade\Cms\ContentTypes\Models\ContentTypeModel;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Cms\ContentTypes\Models\RecordModel;
@@ -35,11 +36,13 @@ use Lemonade\Cms\ContentTypes\Record\RecordProviderFactory;
 use Lemonade\Cms\ContentTypes\Record\RecordRegistration;
 use Lemonade\Cms\ContentTypes\Record\RelationOptionsController;
 use Lemonade\Cms\ContentTypes\Record\RelationOptionsRouteRegistrar;
+use Lemonade\Cms\ContentTypes\Validation\UniqueFieldValuesRule;
 use Lemonade\Framework\Container\ContainerBuilderInterface;
 use Lemonade\Framework\Container\ContainerInterface;
 use Lemonade\Framework\Core\BootableServiceProviderInterface;
 use Lemonade\Framework\Core\ServiceProviderInterface;
 use Lemonade\Framework\Localization\TranslationResourceRegistry;
+use Lemonade\Framework\Validation\Rule\RuleRegistry;
 use Lemonade\Framework\View\ViewResourceRegistry;
 
 /**
@@ -68,9 +71,11 @@ final readonly class CmsContentTypesServiceProvider implements ServiceProviderIn
         $container->scoped(ContentTypeBootstrapSnapshot::class, $this->services->makeBootstrapSnapshot(...));
         $container->scoped(DefinitionModel::class, $this->services->makeDefinitionModel(...));
         $container->scoped(RecordModel::class, $this->services->makeRecordModel(...));
+        $container->scoped(UniqueFieldValuesRule::class, UniqueFieldValuesRule::class);
 
         $container->singleton(RelationOptionsRouteRegistrar::class, RelationOptionsRouteRegistrar::class);
         $container->singleton(FieldTypeRegistry::class, $this->services->makeFieldTypeRegistry(...));
+        $container->singleton(UniqueValueIdentity::class, UniqueValueIdentity::class);
 
         $container->scoped('content-types.create', $this->services->makeCreateAction(...));
         $container->scoped('content-types.save', $this->services->makeSaveAction(...));
@@ -91,6 +96,10 @@ final readonly class CmsContentTypesServiceProvider implements ServiceProviderIn
     public function boot(ContainerInterface $container): void
     {
         $container->get(TranslationResourceRegistry::class)->register(__DIR__ . '/Resources/lang', ModuleManifest::CODE);
+        $container->get(RuleRegistry::class)->addRule(
+            UniqueFieldValuesRule::NAME,
+            UniqueFieldValuesRule::class,
+        );
         $container->get(ViewResourceRegistry::class)->register('content-types', __DIR__ . '/Resources/views');
         $container->get(AdminRouteRegistrarRegistry::class)->register($container->get(RelationOptionsRouteRegistrar::class));
         $container->get(EditorRegistry::class)->register(ModuleManifest::CODE, ContentTypesEditor::class);

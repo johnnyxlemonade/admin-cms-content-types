@@ -345,7 +345,15 @@ final class RecordRelationIntegrationTest extends TestCase
 
         $relationLifecycle->save(7, $id, CmsContentInput::fromEditor($relations), RecordData::fromEditor($relations));
 
-        self::assertTrue($definitions->fieldHasMultipleRelations($relationFieldId));
+        self::assertArrayHasKey(
+            $relationFieldId,
+            $definitions->fieldUsage(
+                valueFieldIds: [],
+                relationFieldIds: [],
+                multipleRelationFieldIds: [$relationFieldId],
+                repeaterFieldIds: [],
+            )['multiple_relations'],
+        );
 
         $reordered = ['field_' . $relationFieldId => [(string) $targetId, (string) $secondTargetId]] + $relations;
 
@@ -399,7 +407,15 @@ final class RecordRelationIntegrationTest extends TestCase
         $relationLifecycle->save(7, $id, CmsContentInput::fromEditor($emptyMultiple), RecordData::fromEditor($emptyMultiple));
 
         self::assertSame([], $this->relationIds($recordModel, $id, $relationFieldId));
-        self::assertFalse($definitions->fieldHasMultipleRelations($relationFieldId));
+        self::assertArrayNotHasKey(
+            $relationFieldId,
+            $definitions->fieldUsage(
+                valueFieldIds: [],
+                relationFieldIds: [],
+                multipleRelationFieldIds: [$relationFieldId],
+                repeaterFieldIds: [],
+            )['multiple_relations'],
+        );
     }
 
     /**
@@ -580,7 +596,11 @@ final class RecordRelationIntegrationTest extends TestCase
 
         $relationLifecycle->save(7, $id, CmsContentInput::fromEditor($addTarget), RecordData::fromEditor($addTarget));
 
-        $scalarValues = $recordModel->fieldValues($typeId, [$id], 'cs', $definitions->fields($typeId));
+        $scalarValues = $recordModel->fieldValuesForTypes(
+            recordIdsByType: [$typeId => [$id]],
+            locale: 'cs',
+            fieldsByType: [$typeId => $definitions->fields($typeId)],
+        );
 
         self::assertNotContains('relation', array_map(static fn($value): string => $value->getKind(), $scalarValues[$id]));
     }
@@ -864,7 +884,11 @@ final class RecordRelationIntegrationTest extends TestCase
         );
 
         $extraTarget = $targetLifecycle->createDraft(7, 'cs');
-        $recordModel->saveRelation($secondTargetId, $otherTypeId, $selfField, $otherTypeId, [$extraTarget]);
+        $recordModel->saveRelations(
+            sourceId: $secondTargetId,
+            sourceTypeId: $otherTypeId,
+            relations: [$selfField => ['targetTypeId' => $otherTypeId, 'ids' => [$extraTarget]]],
+        );
         $definitions->updateType(
             $otherTypeId,
             ['description' => 'Other content'],
@@ -904,7 +928,11 @@ final class RecordRelationIntegrationTest extends TestCase
 
         self::assertSame([$extraTarget], $this->relationIds($recordModel, $secondTargetId, $selfField));
 
-        $recordModel->saveRelation($secondTargetId, $otherTypeId, $selfField, $otherTypeId, [$extraTarget, $targetId]);
+        $recordModel->saveRelations(
+            sourceId: $secondTargetId,
+            sourceTypeId: $otherTypeId,
+            relations: [$selfField => ['targetTypeId' => $otherTypeId, 'ids' => [$extraTarget, $targetId]]],
+        );
 
         try {
             $setMultiplicity(0);
@@ -913,7 +941,11 @@ final class RecordRelationIntegrationTest extends TestCase
             self::assertSame([$extraTarget, $targetId], $this->relationIds($recordModel, $secondTargetId, $selfField));
         }
 
-        $recordModel->saveRelation($secondTargetId, $otherTypeId, $selfField, $otherTypeId, [$extraTarget]);
+        $recordModel->saveRelations(
+            sourceId: $secondTargetId,
+            sourceTypeId: $otherTypeId,
+            relations: [$selfField => ['targetTypeId' => $otherTypeId, 'ids' => [$extraTarget]]],
+        );
         $setMultiplicity(0);
 
         self::assertSame([$extraTarget], $this->relationIds($recordModel, $secondTargetId, $selfField));

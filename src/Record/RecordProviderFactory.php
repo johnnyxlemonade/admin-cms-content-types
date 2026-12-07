@@ -35,6 +35,7 @@ use Lemonade\Admin\Module\Contract\ModuleProviderFactoryInterface;
 use Lemonade\Admin\Page\Contract\ModuleEditorPageProviderInterface;
 use Lemonade\Admin\Page\Contract\ModuleIndexPageProviderInterface;
 use Lemonade\Admin\Presentation\AdminFileUploadComponent;
+use Lemonade\Cms\Content\CmsContentDefinition;
 use Lemonade\Cms\Content\CmsContentLifecycle;
 use Lemonade\Cms\Content\CmsContentReadModel;
 use Lemonade\Cms\Content\CmsDomainMapping;
@@ -59,100 +60,211 @@ final readonly class RecordProviderFactory implements ModuleProviderFactoryInter
 
     public function createProvider(string $moduleCode, string $contract, ?string $action = null): object
     {
-        $container = $this->container;
-        $module = $container->get(AdminModuleRegistry::class)->definition($moduleCode);
+        $module = $this->container->get(AdminModuleRegistry::class)->definition($moduleCode);
         if (!$module instanceof RecordModule) {
             throw new InvalidArgumentException('Not a content type runtime.');
         }
+
+        return match ($contract) {
+            ModuleActionHandlerInterface::class => $this->createActionProvider(
+                module: $module,
+                moduleCode: $moduleCode,
+                action: $action,
+            ),
+            EditorProviderInterface::class => $this->createEditorProvider(module: $module),
+            DataGridProviderInterface::class => $this->createDataGridProvider(module: $module),
+            ModuleIndexPageProviderInterface::class => $this->createIndexPageProvider(module: $module),
+            ModuleEditorPageProviderInterface::class => $this->createEditorPageProvider(module: $module),
+            default => throw new InvalidArgumentException('Unsupported content runtime capability.'),
+        };
+    }
+
+    private function createActionProvider(RecordModule $module, string $moduleCode, ?string $action): ModuleActionHandlerInterface
+    {
+        if ($action === 'create') {
+            return StandardEditorAction::create($this->container->get(EditorDispatcher::class), $moduleCode);
+        }
+        if ($action === 'save') {
+            return StandardEditorAction::save($this->container->get(EditorDispatcher::class), $moduleCode);
+        }
+
+        $actionType = CmsContentActionType::from((string) $action);
         $definition = $module->contentDefinition();
-        $database = $container->get(Database::class);
-        $registry = $container->get(FieldTypeRegistry::class);
-        $values = new RecordValues(
-            module: $module,
-            definitions: $container->get(DefinitionModel::class),
-            model: $container->get(RecordModel::class),
-            types: $registry,
-            validation: $container->get(FieldValidation::class),
-            authorization: $container->get(AuthorizationService::class),
+        $database = $this->container->get(Database::class);
+        $routes = $this->container->get(CmsRouteReservationService::class);
+        $values = $this->createValues(module: $module, routes: $routes);
+        $read = new CmsContentReadModel(database: $database, definition: $definition);
+
+        return new CmsContentAction(
+            lifecycle: $this->createLifecycle(
+                module: $module,
+                values: $values,
+                definition: $definition,
+                database: $database,
+                routes: $routes,
+            ),
+            content: $read,
+            actors: $this->container->get(LocalActorGuard::class),
+            authorization: $this->container->get(AuthorizationService::class),
+            type: $actionType,
+            permissionIdentity: $moduleCode,
+            translationGroup: 'records',
         );
-        $read = new CmsContentReadModel($database, $definition);
-        $lifecycle = new CmsContentLifecycle(
+    }
+
+    private function createEditorProvider(RecordModule $module): EditorProviderInterface
+    {
+        $definition = $module->contentDefinition();
+        $database = $this->container->get(Database::class);
+        $routes = $this->container->get(CmsRouteReservationService::class);
+        $values = $this->createValues(module: $module, routes: $routes);
+        $read = new CmsContentReadModel(database: $database, definition: $definition);
+
+        return new RecordEditor(
+            module: $module,
+            values: $values,
+            content: $read,
+            service: $this->createLifecycle(
+                module: $module,
+                values: $values,
+                definition: $definition,
+                database: $database,
+                routes: $routes,
+            ),
+            languages: $this->container->get(LanguageRegistry::class),
+            actors: $this->container->get(LocalActorGuard::class),
+            validation: $this->container->get(RecordEditorValidationSchema::class),
+            routes: $this->container->get(AdminModuleRouteResolver::class),
+            urls: $this->container->get(UrlGenerator::class),
+            authorization: $this->container->get(AuthorizationService::class),
+            translator: $this->container->get(TranslatorInterface::class),
+        );
+    }
+
+    private function createDataGridProvider(RecordModule $module): DataGridProviderInterface
+    {
+        $definition = $module->contentDefinition();
+        $database = $this->container->get(Database::class);
+        $values = $this->createValues(module: $module, routes: null);
+        $read = new CmsContentReadModel(database: $database, definition: $definition);
+
+        return $this->createDataGrid(
+            module: $module,
+            values: $values,
+            read: $read,
+            database: $database,
+            definition: $definition,
+        );
+    }
+
+    private function createValues(RecordModule $module, ?CmsRouteReservationService $routes): RecordValues
+    {
+        return new RecordValues(
+            module: $module,
+            definitions: $this->container->get(DefinitionModel::class),
+            model: $this->container->get(RecordModel::class),
+            types: $this->container->get(FieldTypeRegistry::class),
+            validation: $this->container->get(FieldValidation::class),
+            authorization: $this->container->get(AuthorizationService::class),
+            routes: $routes,
+        );
+    }
+
+    /**
+     * @return CmsContentLifecycle<RecordData>
+     */
+    private function createLifecycle(
+        RecordModule $module,
+        RecordValues $values,
+        CmsContentDefinition $definition,
+        Database $database,
+        CmsRouteReservationService $routes,
+    ): CmsContentLifecycle {
+        return new CmsContentLifecycle(
             definition: $definition,
             model: new CmsContentModel($database, $definition),
             mapping: new CmsDomainMapping(RecordData::class),
-            routes: $container->get(CmsRouteReservationService::class),
-            slugger: $container->get(Slugger::class),
-            runtime: $container->get(CmsAdminRuntime::class),
+            routes: $routes,
+            slugger: $this->container->get(Slugger::class),
+            runtime: $this->container->get(CmsAdminRuntime::class),
             valueWriter: $values,
+            routeBaseProvider: $module->routeBaseRelationFieldId() === null ? null : $values,
         );
-        if ($contract === ModuleActionHandlerInterface::class) {
-            return match ($action) {
-                'create' => StandardEditorAction::create($container->get(EditorDispatcher::class), $moduleCode),
-                'save' => StandardEditorAction::save($container->get(EditorDispatcher::class), $moduleCode),
-                default => new CmsContentAction(
-                    lifecycle: $lifecycle,
-                    content: $read,
-                    actors: $container->get(LocalActorGuard::class),
-                    authorization: $container->get(AuthorizationService::class),
-                    type: CmsContentActionType::from((string) $action),
-                    permissionIdentity: $moduleCode,
-                    translationGroup: 'records',
-                ),
-            };
-        }
-        if ($contract === EditorProviderInterface::class) {
-            return new RecordEditor(
-                module: $module,
-                values: $values,
-                content: $read,
-                service: $lifecycle,
-                languages: $container->get(LanguageRegistry::class),
-                actors: $container->get(LocalActorGuard::class),
-                validation: $container->get(RecordEditorValidationSchema::class),
-                routes: $container->get(AdminModuleRouteResolver::class),
-                urls: $container->get(UrlGenerator::class),
-                authorization: $container->get(AuthorizationService::class),
-                translator: $container->get(TranslatorInterface::class),
-            );
-        }
-        $grid = new RecordDataGrid(
+    }
+
+    private function createDataGrid(
+        RecordModule $module,
+        RecordValues $values,
+        CmsContentReadModel $read,
+        Database $database,
+        CmsContentDefinition $definition,
+    ): RecordDataGrid {
+        return new RecordDataGrid(
             module: $module,
             values: $values,
-            types: $registry,
+            types: $this->container->get(FieldTypeRegistry::class),
             content: $read,
-            authorization: $container->get(AuthorizationService::class),
-            translator: $container->get(TranslatorInterface::class),
-            actionPresentation: $container->get(ModuleActionPresentationFactory::class),
-            routes: $container->get(AdminModuleRouteResolver::class),
-            urls: $container->get(UrlGenerator::class),
-            languages: $container->get(LanguageRegistry::class),
+            authorization: $this->container->get(AuthorizationService::class),
+            translator: $this->container->get(TranslatorInterface::class),
+            actionPresentation: $this->container->get(ModuleActionPresentationFactory::class),
+            routes: $this->container->get(AdminModuleRouteResolver::class),
+            urls: $this->container->get(UrlGenerator::class),
+            languages: $this->container->get(LanguageRegistry::class),
             contentGrid: new CmsContentDataGrid($database, $definition),
-            records: $container->get(RecordModel::class),
+            records: $this->container->get(RecordModel::class),
         );
-        if ($contract === DataGridProviderInterface::class) {
-            return $grid;
-        }
-        if (in_array($contract, [ModuleIndexPageProviderInterface::class, ModuleEditorPageProviderInterface::class], true)) {
-            return new RecordPageProvider(
+    }
+
+    private function createIndexPageProvider(RecordModule $module): RecordIndexPageProvider
+    {
+        $definition = $module->contentDefinition();
+        $database = $this->container->get(Database::class);
+        $values = $this->createValues(module: $module, routes: null);
+        $read = new CmsContentReadModel(database: $database, definition: $definition);
+
+        return new RecordIndexPageProvider(
+            module: $module,
+            grid: $this->createDataGrid(
                 module: $module,
                 values: $values,
-                grid: $grid,
-                authorization: $container->get(AuthorizationService::class),
-                translator: $container->get(TranslatorInterface::class),
-                urls: $container->get(UrlGenerator::class),
-                routes: $container->get(AdminModuleRouteResolver::class),
-                adminEditorDefinitions: new RecordEditorDefinition(
-                    module: $module,
-                    values: $values,
-                    types: $registry,
-                    urls: $container->get(UrlGenerator::class),
-                    routes: $container->get(AdminModuleRouteResolver::class),
-                ),
-                users: $container->get(LocalUserDirectory::class),
-                files: $container->get(AdminFileUploadComponent::class),
-                content: $read,
-            );
-        }
-        throw new InvalidArgumentException('Unsupported content runtime capability.');
+                read: $read,
+                database: $database,
+                definition: $definition,
+            ),
+            authorization: $this->container->get(AuthorizationService::class),
+            translator: $this->container->get(TranslatorInterface::class),
+            urls: $this->container->get(UrlGenerator::class),
+            routes: $this->container->get(AdminModuleRouteResolver::class),
+        );
+    }
+
+    private function createEditorPageProvider(RecordModule $module): RecordPageProvider
+    {
+        $definition = $module->contentDefinition();
+        $database = $this->container->get(Database::class);
+        $routeReservations = $this->container->get(CmsRouteReservationService::class);
+        $values = $this->createValues(module: $module, routes: $routeReservations);
+        $read = new CmsContentReadModel(database: $database, definition: $definition);
+        $urls = $this->container->get(UrlGenerator::class);
+        $routes = $this->container->get(AdminModuleRouteResolver::class);
+
+        return new RecordPageProvider(
+            module: $module,
+            values: $values,
+            authorization: $this->container->get(AuthorizationService::class),
+            translator: $this->container->get(TranslatorInterface::class),
+            urls: $urls,
+            routes: $routes,
+            adminEditorDefinitions: new RecordEditorDefinition(
+                module: $module,
+                values: $values,
+                types: $this->container->get(FieldTypeRegistry::class),
+                urls: $urls,
+                routes: $routes,
+            ),
+            users: $this->container->get(LocalUserDirectory::class),
+            files: $this->container->get(AdminFileUploadComponent::class),
+            content: $read,
+        );
     }
 }

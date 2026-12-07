@@ -79,7 +79,7 @@ $widthOptions = array_combine($widths, array_map(static fn(int $span): string =>
             $groups = ['properties' => [], 'validation' => [], 'display' => [], 'advanced' => []];
         foreach ($fields as $field) {
             $group = match ($field->name()) {
-                'name', 'required', 'localized', 'help', 'relation_target_type_id', 'relation_multiple' => 'properties',
+                'name', 'required', 'localized', 'unique_value', 'help', 'relation_target_type_id', 'relation_multiple' => 'properties',
                 'default_value', 'span' => 'display',
                 'code', 'css_class', 'html_id' => 'advanced',
                 default => 'validation',
@@ -122,6 +122,15 @@ $widthOptions = array_combine($widths, array_map(static fn(int $span): string =>
             <div data-builder-field-actions class="lm-field-builder-field-actions"></div>
         </template>
     <?php endforeach ?>
+    <template data-builder-tab-template>
+        <?= $adminEditorFields->render(
+            Field::text('tab_name', labelKey: 'content-types.fields.tab_name')
+                ->required()
+                ->attributes(['maxlength' => '180']),
+            $context,
+            'builder-tab',
+        ) ?>
+    </template>
     <template data-builder-option-template>
         <div class="lm-form-editor-option-row lm-field-builder-option" data-lemonade-sortable-item>
             <button type="button" class="btn lm-field-builder-icon-button" data-lemonade-sortable-handle data-option-handle aria-label="<?= e($helpers->lang('content-types.builder.move_help')) ?>" data-lemonade-i18n-aria-label="content-types.builder.move_help"><i class="bi bi-grip-vertical" aria-hidden="true"></i></button>

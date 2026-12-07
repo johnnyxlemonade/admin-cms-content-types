@@ -16,7 +16,6 @@ namespace Lemonade\Cms\ContentTypes\Public\Internal;
 
 use InvalidArgumentException;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\ModuleManifest;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Cms\Routing\Module\PublicModuleStateResolverInterface;
@@ -42,7 +41,6 @@ final class PublishedRecordCatalog
      * Shares the existing definition models without loading their catalogs
      */
     public function __construct(
-        private readonly RecordModel $records,
         private readonly DefinitionModel $definitions,
         private readonly PublicModuleStateResolverInterface $modules,
     ) {}
@@ -86,7 +84,7 @@ final class PublishedRecordCatalog
     {
         if ($this->types === null) {
             $this->types = [];
-            foreach ($this->records->modules() as $type) {
+            foreach ($this->definitions->modules() as $type) {
                 $this->types[$type->typeCode()] = $type;
             }
         }

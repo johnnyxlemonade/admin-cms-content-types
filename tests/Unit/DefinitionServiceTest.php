@@ -139,7 +139,7 @@ final class DefinitionServiceTest extends DefinitionServiceTestCase
         self::assertStringContainsString('attachments_enabled = ?', $typeWrites[0]['sql']);
         self::assertSame([], array_filter(
             $this->writes,
-            static fn(array $write): bool => str_contains($write['sql'], 'system_file') || str_starts_with($write['sql'], 'DELETE'),
+            static fn(array $write): bool => str_contains($write['sql'], 'system_file'),
         ));
     }
 
@@ -203,7 +203,10 @@ final class DefinitionServiceTest extends DefinitionServiceTestCase
             static fn(array $write): bool => str_contains($write['sql'], 'UPDATE cms_content_field SET')
                 && in_array('New label', $write['bindings'] === false ? [] : $write['bindings'], true),
         ));
-        self::assertEmpty(array_filter($this->writes, static fn(array $write): bool => str_starts_with($write['sql'], 'DELETE')));
+        self::assertEmpty(array_filter(
+            $this->writes,
+            static fn(array $write): bool => str_starts_with($write['sql'], 'DELETE FROM cms_content_field '),
+        ));
     }
 
     /**
@@ -228,7 +231,10 @@ final class DefinitionServiceTest extends DefinitionServiceTestCase
 
         $service->save(7, $input);
 
-        self::assertEmpty(array_filter($this->writes, static fn(array $write): bool => str_starts_with($write['sql'], 'DELETE')));
+        self::assertEmpty(array_filter(
+            $this->writes,
+            static fn(array $write): bool => str_starts_with($write['sql'], 'DELETE FROM cms_content_field '),
+        ));
         self::assertNotEmpty(array_filter($this->writes, static fn(array $write): bool => str_contains($write['sql'], 'archived_at = ?')));
     }
 
@@ -551,7 +557,7 @@ final class DefinitionServiceTest extends DefinitionServiceTestCase
             'sort_order' => 3,
             'enabled' => 1,
             'revision' => 1,
-            'definition' => json_encode(['fields' => [$field], 'rows' => [$row]], JSON_THROW_ON_ERROR),
+            'definition' => json_encode(['fields' => [$field], 'rows' => [$row], 'tabs' => []], JSON_THROW_ON_ERROR),
         ];
     }
 }

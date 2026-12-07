@@ -18,21 +18,26 @@ use DomainException;
 use InvalidArgumentException;
 use Lemonade\Admin\Authorization\AuthorizationService;
 use Lemonade\Cms\CmsPublicationState;
+use Lemonade\Cms\Content\CmsCanonicalRouteBaseProvider;
 use Lemonade\Cms\Content\CmsContentValueWriter;
 use Lemonade\Cms\ContentTypes\Exception\DefinitionValidationException;
+use Lemonade\Cms\ContentTypes\Exception\UniqueValueConflictException;
 use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Field\FieldValidation;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Cms\ContentTypes\Models\RecordModel;
+use Lemonade\Cms\ContentTypes\Public\RepeatedFieldItem;
+use Lemonade\Cms\Routing\Cms\CmsRouteReservationService;
+use Throwable;
 use UnexpectedValueException;
 
 /**
  * Validates and persists scalar and relation values for one Content Type
  */
-final class RecordValues implements CmsContentValueWriter
+final class RecordValues implements CmsContentValueWriter, CmsCanonicalRouteBaseProvider
 {
     /**
-     * @var array<int,int|string|null>
+     * @var array<int,array{id:int|null,value:int|string|null,uniqueValueHash:string|null}>
      */
     private array $prepared = [];
 
@@ -47,6 +52,11 @@ final class RecordValues implements CmsContentValueWriter
     private array $preparedRepeaters = [];
 
     /**
+     * @var array<int,list<RepeatedFieldItem>>
+     */
+    private array $preparedRepeaterCurrent = [];
+
+    /**
      * @var list<array<string,mixed>>
      */
     private array $fields = [];
@@ -55,6 +65,10 @@ final class RecordValues implements CmsContentValueWriter
      * @var list<array<string,mixed>>|null
      */
     private ?array $loadedFields = null;
+
+    private ?string $preparedRouteBasePath = null;
+
+    private ?int $preparedTranslationId = null;
 
     /**
      * Receives the field definitions, storage and mandatory authorization service
@@ -66,6 +80,7 @@ final class RecordValues implements CmsContentValueWriter
         private readonly FieldTypeRegistry $types,
         private readonly FieldValidation $validation,
         private readonly AuthorizationService $authorization,
+        private readonly ?CmsRouteReservationService $routes = null,
     ) {}
 
     public function beforeCreateDraft(string $locale): void
@@ -84,19 +99,73 @@ final class RecordValues implements CmsContentValueWriter
 
     public function prepare(int $id, string $locale, CmsPublicationState $state, object $domain): bool
     {
-        if (!$domain instanceof RecordData) {
-            throw new InvalidArgumentException('Unexpected content record data.');
+        $this->resetPreparedState();
+        try {
+            if (!$domain instanceof RecordData) {
+                throw new InvalidArgumentException('Unexpected content record data.');
+            }
+
+            // Serialize definition changes with content saves
+            $this->definitions->type($this->module->id(), lock: true, includeDeleted: true);
+            $this->loadedFields = null;
+            $this->fields = $this->scalarFields(lock: true);
+            $stored = $this->model->valueState($this->module->id(), $id, $locale, $this->fields);
+            $this->preparedTranslationId = $stored['translationId'];
+            $input = $domain->fields();
+            $globalRequired = $state === CmsPublicationState::Published
+                || $this->model->hasOtherPublishedLocale($id, $locale);
+
+            $errors = $this->prepareScalarValues(
+                recordId: $id,
+                locale: $locale,
+                state: $state,
+                input: $input,
+                stored: $stored['values'],
+                globalRequired: $globalRequired,
+            );
+            if ($errors !== []) {
+                throw new DefinitionValidationException($errors);
+            }
+
+            $errors = array_merge(
+                $this->prepareRelationValues(
+                    recordId: $id,
+                    locale: $locale,
+                    input: $input,
+                    globalRequired: $globalRequired,
+                ),
+                $this->prepareRepeaterValues(
+                    recordId: $id,
+                    locale: $locale,
+                    state: $state,
+                    input: $input,
+                    globalRequired: $globalRequired,
+                ),
+            );
+            if ($errors !== []) {
+                throw new DefinitionValidationException($errors);
+            }
+
+            return $this->prepared !== [] || $this->preparedRelations !== [] || $this->preparedRepeaters !== [];
+        } catch (Throwable $exception) {
+            $this->resetPreparedState();
+            throw $exception;
         }
-        // Serialize definition changes with content saves
-        $this->definitions->type($this->module->id(), lock: true, includeDeleted: true);
-        $this->loadedFields = null;
-        $this->fields = $this->scalarFields(lock: true);
-        $stored = $this->model->values($this->module->id(), $id, $locale, $this->fields);
-        $input = $domain->fields();
-        $globalRequired = $state === CmsPublicationState::Published || $this->model->hasOtherPublishedLocale($id, $locale);
-        $this->prepared = [];
-        $this->preparedRelations = [];
-        $this->preparedRepeaters = [];
+    }
+
+    /**
+     * @param array<string,mixed> $input
+     * @param array<int,array{id:int,value:int|string|null}> $stored
+     * @return array<string,string>
+     */
+    private function prepareScalarValues(
+        int $recordId,
+        string $locale,
+        CmsPublicationState $state,
+        array $input,
+        array $stored,
+        bool $globalRequired,
+    ): array {
         $errors = [];
         foreach ($this->fields as $field) {
             $fieldId = (int) $field['id'];
@@ -106,37 +175,62 @@ final class RecordValues implements CmsContentValueWriter
             if (array_key_exists($key, $input)) {
                 $value = $input[$key];
             } elseif (array_key_exists($fieldId, $stored)) {
-                $value = $this->displayValue($field, $stored[$fieldId]);
+                $value = $this->displayValue($field, $stored[$fieldId]['value']);
             } else {
                 $value = $projection['default_value'];
             }
+
             try {
                 $result = $type->validate(['default_value' => $value] + $projection, $this->validation);
                 $normalized = $result['values']['default_' . $type->storage()];
-                $required = (int) $field['localized'] === 1 ? $state === CmsPublicationState::Published : $globalRequired;
+                $required = (int) $field['localized'] === 1
+                    ? $state === CmsPublicationState::Published
+                    : $globalRequired;
                 if ($required && (int) $field['required'] === 1 && $this->isEmptyValue($normalized)) {
                     $this->validation->fail($key, 'required');
+                }
+                $uniqueValueHash = null;
+                if ((int) ($field['unique_value'] ?? 0) === 1) {
+                    $uniqueValueHash = $this->model->uniqueValueHash($field, $normalized, $locale);
+                    $this->validation->uniqueValueHash(
+                        field: $key,
+                        label: (string) $field['name'],
+                        hash: $uniqueValueHash,
+                        recordId: $recordId,
+                        localized: (int) $field['localized'] === 1,
+                    );
                 }
             } catch (DefinitionValidationException $exception) {
                 $errors[$key] = implode(' ', $exception->errors());
                 continue;
             }
-            $storedValue = $stored[$fieldId] ?? null;
+
+            $storedValue = $stored[$fieldId]['value'] ?? null;
             if (!$this->valuesEqual($type->storage(), $storedValue, $normalized) || !array_key_exists($fieldId, $stored)) {
-                $this->prepared[$fieldId] = $normalized;
+                $this->prepared[$fieldId] = [
+                    'id' => $stored[$fieldId]['id'] ?? null,
+                    'value' => $normalized,
+                    'uniqueValueHash' => $uniqueValueHash,
+                ];
             }
         }
-        if ($errors !== []) {
-            $this->prepared = [];
-            throw new DefinitionValidationException($errors);
-        }
 
-        $relationFields = $this->relationFields(lock: true);
+        return $errors;
+    }
+
+    /**
+     * @param array<string,mixed> $input
+     * @return array<string,string>
+     */
+    private function prepareRelationValues(int $recordId, string $locale, array $input, bool $globalRequired): array
+    {
+        $fields = $this->relationFields(lock: true);
         $currentRelations = $this->model->relationIdsForSources(
-            [$id],
-            array_map(static fn(array $field): int => (int) $field['id'], $relationFields),
-        )[$id] ?? [];
-        foreach ($relationFields as $field) {
+            [$recordId],
+            array_map(static fn(array $field): int => (int) $field['id'], $fields),
+        )[$recordId] ?? [];
+        $errors = [];
+        foreach ($fields as $field) {
             $fieldId = (int) $field['id'];
             $key = 'field_' . $fieldId;
             $current = $currentRelations[$fieldId] ?? [];
@@ -151,8 +245,13 @@ final class RecordValues implements CmsContentValueWriter
                 $selected = $marker === '1'
                     ? $this->relationInput($input[$key] ?? null, (int) $field['relation_multiple'] === 1, $key)
                     : $current;
+                if ($fieldId === $this->module->routeBaseRelationFieldId()) {
+                    $this->preparedRouteBasePath = count($selected) === 1
+                        ? $this->activeCanonicalPath((int) $field['relation_target_type_id'], $selected[0], $locale)
+                        : null;
+                }
                 if ($selected !== $current) {
-                    $this->validateRelationTargets($field, array_values(array_diff($selected, $current)), $id, $key);
+                    $this->validateRelationTargets($field, array_values(array_diff($selected, $current)), $recordId, $key);
                 }
                 if ($globalRequired && (int) $field['required'] === 1 && $selected === []) {
                     $this->validation->fail($key, 'required');
@@ -168,7 +267,37 @@ final class RecordValues implements CmsContentValueWriter
             }
         }
 
-        foreach ($this->repeaterFields(lock: true) as $field) {
+        return $errors;
+    }
+
+    /**
+     * @param array<string,mixed> $input
+     * @return array<string,string>
+     */
+    private function prepareRepeaterValues(
+        int $recordId,
+        string $locale,
+        CmsPublicationState $state,
+        array $input,
+        bool $globalRequired,
+    ): array {
+        $fields = $this->repeaterFields(lock: true);
+        $submittedFields = [];
+        foreach ($fields as $field) {
+            if (($input['field_' . $field['id'] . '_present'] ?? null) === '1') {
+                $submittedFields[] = $field;
+            }
+        }
+        $currentItems = [];
+        if ($submittedFields !== []) {
+            $currentItems = $this->model->repeaterItemsForRecords(
+                recordIds: [$recordId],
+                locale: $locale,
+                fields: $submittedFields,
+            )[$recordId] ?? [];
+        }
+        $errors = [];
+        foreach ($fields as $field) {
             $fieldId = (int) $field['id'];
             $key = 'field_' . $fieldId;
             $marker = $input[$key . '_present'] ?? null;
@@ -183,9 +312,17 @@ final class RecordValues implements CmsContentValueWriter
                 if ($marker !== '1') {
                     $this->validation->fail($key, 'invalid');
                 }
-                $current = $this->model->repeaterItemsForRecords([$id], $locale, [$field])[$id][$fieldId] ?? [];
-                $items = $this->repeaterInput($input[$key] ?? null, $field, $current, $state, $globalRequired, $key);
-                $currentIds = array_map(static fn($item): int => $item->getId(), $current);
+                $current = $currentItems[$fieldId] ?? [];
+                $submitted = $input[$key] ?? ['order' => [], 'items' => []];
+                $items = $this->repeaterInput(
+                    input: $submitted,
+                    field: $field,
+                    current: $current,
+                    state: $state,
+                    globalRequired: $globalRequired,
+                    key: $key,
+                );
+                $currentIds = array_map(static fn(RepeatedFieldItem $item): int => $item->getId(), $current);
                 $submittedIds = array_values(array_filter(array_column($items, 'id'), is_int(...)));
                 $changed = $currentIds !== $submittedIds;
                 foreach ($items as $item) {
@@ -195,19 +332,52 @@ final class RecordValues implements CmsContentValueWriter
                 }
                 if ($changed) {
                     $this->preparedRepeaters[$fieldId] = $items;
+                    $this->preparedRepeaterCurrent[$fieldId] = $current;
                 }
             } catch (DefinitionValidationException $exception) {
                 $errors[$key] = implode(' ', $exception->errors());
             }
         }
-        if ($errors !== []) {
-            $this->prepared = [];
-            $this->preparedRelations = [];
-            $this->preparedRepeaters = [];
-            throw new DefinitionValidationException($errors);
+
+        return $errors;
+    }
+
+    private function resetPreparedState(): void
+    {
+        $this->prepared = [];
+        $this->preparedRelations = [];
+        $this->preparedRepeaters = [];
+        $this->preparedRepeaterCurrent = [];
+        $this->preparedRouteBasePath = null;
+        $this->preparedTranslationId = null;
+    }
+
+    public function getPreparedPath(): ?string
+    {
+        return $this->preparedRouteBasePath;
+    }
+
+    public function findStoredPath(int $id, string $locale): ?string
+    {
+        $fieldId = $this->module->routeBaseRelationFieldId();
+        if ($fieldId === null) {
+            return null;
+        }
+        $field = array_column($this->relationFields(), null, 'id')[$fieldId] ?? null;
+        if ($field === null || (int) $field['relation_multiple'] !== 0) {
+            return null;
+        }
+        $selected = $this->model->relationIdsForSources([$id], [$fieldId])[$id][$fieldId] ?? [];
+        if (count($selected) !== 1) {
+            return null;
         }
 
-        return $this->prepared !== [] || $this->preparedRelations !== [] || $this->preparedRepeaters !== [];
+        return $this->activeCanonicalPath((int) $field['relation_target_type_id'], $selected[0], $locale);
+    }
+
+    private function activeCanonicalPath(int $typeId, int $recordId, string $locale): ?string
+    {
+        return $this->routes?->activeReservationPath('cms.type_' . $typeId, $recordId, $locale);
     }
 
     /**
@@ -247,7 +417,7 @@ final class RecordValues implements CmsContentValueWriter
     }
 
     /**
-     * Checks newly selected targets while holding their root row locks
+     * Checks newly selected targets while holding shared root row locks
      *
      * @param array<string,mixed> $field
      * @param list<int> $ids
@@ -262,7 +432,8 @@ final class RecordValues implements CmsContentValueWriter
         if ($targetType === null || (int) $targetType['enabled'] !== 1) {
             $this->validation->fail($key, 'invalid');
         }
-        $targets = $this->model->relationTargets($typeId, $ids, lock: true);
+        sort($ids, SORT_NUMERIC);
+        $targets = $this->model->relationTargets(typeId: $typeId, ids: $ids, lock: true);
         $module = 'cms.type_' . $typeId;
         foreach ($ids as $id) {
             $target = $targets[$id] ?? null;
@@ -306,13 +477,46 @@ final class RecordValues implements CmsContentValueWriter
 
     public function save(int $id, string $locale): void
     {
-        $this->model->save($this->module->id(), $id, $locale, $this->fields, $this->prepared);
-        foreach ($this->preparedRelations as $fieldId => $relation) {
-            $this->model->saveRelation($id, $this->module->id(), $fieldId, $relation['targetTypeId'], $relation['ids']);
-        }
-        $repeaterFields = array_column($this->repeaterFields(), null, 'id');
-        foreach ($this->preparedRepeaters as $fieldId => $items) {
-            $this->model->saveRepeater($this->module->id(), $id, $locale, $repeaterFields[$fieldId], $items);
+        try {
+            $translationId = $this->preparedTranslationId ?? $this->model->translationId($id, $locale);
+            try {
+                $this->model->save(
+                    typeId: $this->module->id(),
+                    id: $id,
+                    locale: $locale,
+                    fields: $this->fields,
+                    values: $this->prepared,
+                    translationId: $translationId,
+                );
+            } catch (UniqueValueConflictException $exception) {
+                $field = array_column($this->fields, null, 'id')[$exception->getFieldId()] ?? null;
+                if ($field === null) {
+                    throw $exception;
+                }
+                $this->validation->failUniqueValue(
+                    'field_' . $exception->getFieldId(),
+                    (string) $field['name'],
+                );
+            }
+            if ($this->preparedRelations !== []) {
+                $this->model->saveRelations(
+                    sourceId: $id,
+                    sourceTypeId: $this->module->id(),
+                    relations: $this->preparedRelations,
+                );
+            }
+            if ($this->preparedRepeaters !== []) {
+                $this->model->saveRepeaters(
+                    typeId: $this->module->id(),
+                    recordId: $id,
+                    translationId: $translationId,
+                    fields: array_column($this->repeaterFields(), null, 'id'),
+                    items: $this->preparedRepeaters,
+                    current: $this->preparedRepeaterCurrent,
+                );
+            }
+        } finally {
+            $this->resetPreparedState();
         }
     }
 
@@ -322,7 +526,11 @@ final class RecordValues implements CmsContentValueWriter
     public function activeFields(bool $lock = false): array
     {
         return $this->loadedFields ??= array_values(array_filter(
-            $this->definitions->fields($this->module->id(), $lock),
+            $this->definitions->fields(
+                id: $this->module->id(),
+                lock: $lock,
+                includeLayout: !$lock,
+            ),
             static fn(array $field): bool => $field['archived_at'] === null,
         ));
     }
@@ -376,11 +584,17 @@ final class RecordValues implements CmsContentValueWriter
             $fieldId = (int) $field['id'];
             $key = 'field_' . $fieldId;
             $submitted = $input[$key] ?? null;
-            if (($input[$key . '_present'] ?? null) === '1' && is_array($submitted)) {
-                $restored = $this->restoreRepeaterInput($submitted, $field);
-                if ($restored !== null) {
-                    $result[$fieldId] = $restored;
+            if (($input[$key . '_present'] ?? null) === '1') {
+                if ($submitted === null) {
+                    $result[$fieldId] = [];
                     continue;
+                }
+                if (is_array($submitted)) {
+                    $restored = $this->restoreRepeaterInput($submitted, $field);
+                    if ($restored !== null) {
+                        $result[$fieldId] = $restored;
+                        continue;
+                    }
                 }
             }
             foreach ($stored[$fieldId] ?? [] as $item) {
@@ -408,7 +622,7 @@ final class RecordValues implements CmsContentValueWriter
      * Validates one submitted ordered item list
      *
      * @param array<string,mixed> $field
-     * @param list<\Lemonade\Cms\ContentTypes\Public\RepeatedFieldItem> $current
+     * @param list<RepeatedFieldItem> $current
      * @return list<array{id:int|null,values:array<int,string|null>}>
      */
     private function repeaterInput(
@@ -448,43 +662,73 @@ final class RecordValues implements CmsContentValueWriter
             if ($itemId !== null && (!isset($currentById[$itemId]) || (string) ($itemInput['id'] ?? '') !== $token)) {
                 $this->validation->fail($key, 'invalid');
             }
-            $allowedKeys = ['id'];
-            $changedValues = [];
-            foreach ($children as $childId => $child) {
-                $childKey = 'field_' . $childId;
-                $allowedKeys[] = $childKey;
-                $value = $this->validation->text($itemInput, $childKey);
-                try {
-                    $type = $this->types->get((string) $child['kind']);
-                    $normalized = $type->validate(['default_value' => $value], $this->validation)['values']['default_text'];
-                    if ($normalized !== null && !is_string($normalized)) {
-                        $this->validation->fail($key, 'invalid');
-                    }
-                    $required = (int) $child['localized'] === 1 ? $state === CmsPublicationState::Published : $globalRequired;
-                    if ($required && (int) $child['required'] === 1 && $this->isEmptyValue($normalized)) {
-                        $this->validation->fail($key, 'required');
-                    }
-                } catch (DefinitionValidationException) {
-                    $this->validation->fail($key, 'invalid');
-                }
-                $currentValue = $itemId === null ? null : $currentById[$itemId]->getField((string) $child['code'])->getValue();
-                if ($currentValue !== null && !is_string($currentValue)) {
-                    throw new UnexpectedValueException('Invalid repeated text value.');
-                }
-                if ($itemId === null || ($currentValue ?? '') !== ($normalized ?? '')) {
-                    $changedValues[(int) $childId] = $normalized;
-                }
-            }
-            if (array_diff(array_keys($itemInput), $allowedKeys) !== []) {
-                $this->validation->fail($key, 'invalid');
-            }
-            $prepared[] = ['id' => $itemId, 'values' => $changedValues];
+            $prepared[] = [
+                'id' => $itemId,
+                'values' => $this->repeaterItemValues(
+                    input: $itemInput,
+                    children: $children,
+                    current: $itemId === null ? null : $currentById[$itemId],
+                    state: $state,
+                    globalRequired: $globalRequired,
+                    key: $key,
+                ),
+            ];
         }
         if (count($seen) !== count($input['items'])) {
             $this->validation->fail($key, 'invalid');
         }
 
         return $prepared;
+    }
+
+    /**
+     * @param array<string,mixed> $input
+     * @param array<int,array<string,mixed>> $children
+     * @return array<int,string|null>
+     */
+    private function repeaterItemValues(
+        array $input,
+        array $children,
+        ?RepeatedFieldItem $current,
+        CmsPublicationState $state,
+        bool $globalRequired,
+        string $key,
+    ): array {
+        $allowedKeys = ['id'];
+        $changedValues = [];
+        foreach ($children as $childId => $child) {
+            $childKey = 'field_' . $childId;
+            $allowedKeys[] = $childKey;
+            $value = $this->validation->text($input, $childKey);
+            try {
+                $type = $this->types->get((string) $child['kind']);
+                $normalized = $type->validate(['default_value' => $value], $this->validation)['values']['default_text'];
+                if ($normalized !== null && !is_string($normalized)) {
+                    $this->validation->fail($key, 'invalid');
+                }
+                $required = (int) $child['localized'] === 1
+                    ? $state === CmsPublicationState::Published
+                    : $globalRequired;
+                if ($required && (int) $child['required'] === 1 && $this->isEmptyValue($normalized)) {
+                    $this->validation->fail($key, 'required');
+                }
+            } catch (DefinitionValidationException) {
+                $this->validation->fail($key, 'invalid');
+            }
+
+            $currentValue = $current?->getField((string) $child['code'])->getValue();
+            if ($currentValue !== null && !is_string($currentValue)) {
+                throw new UnexpectedValueException('Invalid repeated text value.');
+            }
+            if ($current === null || ($currentValue ?? '') !== ($normalized ?? '')) {
+                $changedValues[(int) $childId] = $normalized;
+            }
+        }
+        if (array_diff(array_keys($input), $allowedKeys) !== []) {
+            $this->validation->fail($key, 'invalid');
+        }
+
+        return $changedValues;
     }
 
     /**
@@ -606,12 +850,13 @@ final class RecordValues implements CmsContentValueWriter
      * Returns authorized labels for relation selections on several source records
      *
      * @param list<int> $sourceIds
+     * @param list<array<string,mixed>>|null $fields
      * @return array<int,array<int,array<int,string>>>
      */
-    public function relationOptionsForRecords(array $sourceIds, string $locale): array
+    public function relationOptionsForRecords(array $sourceIds, string $locale, ?array $fields = null): array
     {
         $modules = [];
-        foreach ($this->relationFields() as $field) {
+        foreach ($fields ?? $this->relationFields() as $field) {
             $modules[(int) $field['id']] = 'cms.type_' . (int) $field['relation_target_type_id'];
         }
         if ($sourceIds === [] || $modules === []) {

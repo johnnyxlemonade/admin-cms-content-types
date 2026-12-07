@@ -32,8 +32,7 @@ final readonly class RelationOptionsController
     private const int PAGE_SIZE = 25;
     // Keep offsets bounded for requests that skip far beyond the available records
     private const int MAX_PAGE = 10_000;
-    // Record titles are limited to 180 characters
-    private const int MAX_SEARCH_LENGTH = 180;
+    private const int MAX_SEARCH_LENGTH = RecordModule::TITLE_MAXIMUM_LENGTH;
 
     /**
      * Receives the definitions, target query and authorization services

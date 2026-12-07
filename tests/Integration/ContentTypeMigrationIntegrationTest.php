@@ -15,7 +15,7 @@ declare(strict_types=1);
 namespace Lemonade\Cms\ContentTypes\Tests\Integration;
 
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSortOrder;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
+use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Cms\ContentTypes\Tests\Integration\Support\ContentTypesIntegrationEnvironment;
 use Lemonade\Framework\Localization\TranslatorInterface;
@@ -61,12 +61,11 @@ final class ContentTypeMigrationIntegrationTest extends TestCase
         $this->getEnvironment()->migrate(false);
         $database = $this->getEnvironment()->getDatabase();
         $schema = $this->getEnvironment()->getSchema();
-        $fieldTypes = $this->getEnvironment()->getFieldTypes();
         $database->table('cms_content_type')->insert(['code' => 'legacy_first', 'name' => 'Legacy first']);
         $legacyFirstId = (int) $database->lastInsertId();
         $database->table('cms_content_type')->insert(['code' => 'legacy_second', 'name' => 'Legacy second']);
         $legacySecondId = (int) $database->lastInsertId();
-        $preMigrationModules = (new RecordModel($database, $fieldTypes))->modules();
+        $preMigrationModules = (new DefinitionModel($database))->modules();
 
         self::assertSame(
             [$legacyFirstId, $legacySecondId],

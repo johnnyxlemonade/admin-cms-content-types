@@ -255,7 +255,7 @@ final class PublishedRecordHydrator
     }
 
     /**
-     * Loads typed values using legacy definitions only at the RecordModel boundary
+     * Loads typed values using model definitions only at the RecordModel boundary
      *
      * @param array<int,list<int>> $recordIdsByType
      * @param array<int,list<PublishedRecordFieldDefinition>> $fieldsByType

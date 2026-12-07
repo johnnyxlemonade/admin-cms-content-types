@@ -14,11 +14,11 @@ declare(strict_types=1);
 
 namespace Lemonade\Cms\ContentTypes\Record;
 
-use DateTimeImmutable;
 use Lemonade\Admin\Action\Presentation\ModuleActionPresentationFactory;
 use Lemonade\Admin\Authorization\AuthorizationService;
 use Lemonade\Admin\Cms\Content\CmsContentDataGrid;
 use Lemonade\Admin\DataGrid\Action\DataGridRowActionDefinition;
+use Lemonade\Admin\DataGrid\Cell\DateTimeCell;
 use Lemonade\Admin\DataGrid\Cell\ScalarCell;
 use Lemonade\Admin\DataGrid\Cell\StackedCell;
 use Lemonade\Admin\DataGrid\Cell\StatusCell;
@@ -70,6 +70,8 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
 
     public function dataGridDefinition(): DataGridDefinition
     {
+        $fields = $this->gridFields();
+
         return new DataGridDefinition(
             id: $this->module->code(),
             columns: [
@@ -77,28 +79,28 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
                 new DataGridColumnDefinition('state', 'records.fields.publication_state', 'state'),
                 new DataGridColumnDefinition('publishedAt', 'records.fields.published_at', 'publishedAt', configurable: true),
                 new DataGridColumnDefinition(
-                    'owner',
-                    'records.fields.owner',
+                    key: 'owner',
+                    translationKey: 'records.fields.owner',
                     class: 'd-none d-xl-table-cell',
                     configurable: true,
                     visibleByDefault: false,
                 ),
                 new DataGridColumnDefinition('createdAt', 'records.fields.created_at', configurable: true, visibleByDefault: false),
                 new DataGridColumnDefinition(
-                    'updatedAt',
-                    'records.fields.updated_at',
-                    'updatedAt',
-                    'd-none d-xl-table-cell',
+                    key: 'updatedAt',
+                    translationKey: 'records.fields.updated_at',
+                    sortKey: 'updatedAt',
+                    class: 'd-none d-xl-table-cell',
                     configurable: true,
                     visibleByDefault: false,
                 ),
                 new DataGridColumnDefinition('deletedAt', 'records.fields.deleted_at', configurable: true, visibleByDefault: false),
-                ...$this->customColumns(),
+                ...$this->customColumns($fields),
                 new DataGridColumnDefinition('actions', 'admin.common.actions'),
             ],
             searchEnabled: true,
             filters: [
-                ...$this->customFilters(),
+                ...$this->customFilters($fields),
                 new DataGridFilterDefinition(
                     key: 'status',
                     optionSource: new StaticSelectOptionSource(
@@ -134,7 +136,34 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
         if (!$canViewAll && $ownerId === null) {
             return new DataGridResult([], $query->page(), $query->pageSize(), 0);
         }
-        foreach ($this->values->relationFields() as $field) {
+
+        $gridFields = [];
+        $relationFields = [];
+        $scalarFields = [];
+        $storageByFieldId = [];
+        $optionLabelsByFieldId = [];
+        foreach ($this->values->activeFields() as $field) {
+            $fieldId = (int) $field['id'];
+            if ($field['kind'] === 'relation') {
+                $gridFields[] = $field;
+                $relationFields[] = $field;
+                continue;
+            }
+
+            $storage = $this->types->get((string) $field['kind'])->storage();
+            if ($storage === null) {
+                continue;
+            }
+            $gridFields[] = $field;
+            $scalarFields[] = $field;
+            $storageByFieldId[$fieldId] = $storage;
+            if ($storage === 'option') {
+                $optionLabelsByFieldId[$fieldId] = array_column($field['options'], 'name', 'id');
+            }
+        }
+
+        $targetIdsByType = [];
+        foreach ($relationFields as $field) {
             $filter = $query->filter('field_' . $field['id']);
             if ($filter === null) {
                 continue;
@@ -144,33 +173,65 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
                 return new DataGridResult([], $query->page(), $query->pageSize(), 0);
             }
             $targetTypeId = (int) $field['relation_target_type_id'];
-            $targets = $this->records->relationTargets($targetTypeId, [$targetId]);
-            $target = $targets[$targetId] ?? null;
-            if ($target === null) {
-                return new DataGridResult([], $query->page(), $query->pageSize(), 0);
-            }
-            $targetOwnerId = $target['owner_id'] === null ? null : (int) $target['owner_id'];
+            $targetIdsByType[$targetTypeId][$targetId] = true;
+        }
+        foreach ($targetIdsByType as $targetTypeId => $targetIds) {
             $targetModule = 'cms.type_' . $targetTypeId;
-            if (!$this->authorization->canForOwner($targetModule . '.view', $targetModule . '.view_own', $targetOwnerId)) {
-                return new DataGridResult([], $query->page(), $query->pageSize(), 0);
+            $targets = $this->records->relationTargets(
+                typeId: $targetTypeId,
+                ids: array_map(intval(...), array_keys($targetIds)),
+            );
+            foreach (array_keys($targetIds) as $targetId) {
+                $target = $targets[$targetId] ?? null;
+                if ($target === null) {
+                    return new DataGridResult([], $query->page(), $query->pageSize(), 0);
+                }
+                $targetOwnerId = $target['owner_id'] === null ? null : (int) $target['owner_id'];
+                if (!$this->authorization->canForOwner($targetModule . '.view', $targetModule . '.view_own', $targetOwnerId)) {
+                    return new DataGridResult([], $query->page(), $query->pageSize(), 0);
+                }
             }
         }
         $page = $this->contentGrid->listForDataGrid(
             $query,
             $this->languages->defaultLocale(),
             $ownerId,
-            projection: new RecordGridProjection($this->gridFields(), $this->types, $this->records),
+            projection: new RecordGridProjection(
+                fields: $gridFields,
+                types: $this->types,
+                records: $this->records,
+            ),
         );
         $records = $page->items();
+        if ($records === []) {
+            return new DataGridResult([], $page->page(), $page->perPage(), $page->total());
+        }
         $ids = [];
         foreach ($records as $record) {
             $ids[] = (int) $record['id'];
         }
         $locale = $query->filter('locale') ?? $this->languages->defaultLocale();
-        $relations = $this->values->relationOptionsForRecords($ids, $locale);
+        $relations = $this->values->relationOptionsForRecords(
+            sourceIds: $ids,
+            locale: $locale,
+            fields: $relationFields,
+        );
+        $booleanLabels = in_array('boolean', $storageByFieldId, true) ? [
+            0 => $this->translator->get('content-types.editor.no'),
+            1 => $this->translator->get('content-types.editor.yes'),
+        ] : [];
         $rows = [];
         foreach ($records as $record) {
-            $rows[] = $this->row($record, $relations[(int) $record['id']] ?? []);
+            $customCells = $this->customCells(
+                row: $record,
+                relations: $relations[(int) $record['id']] ?? [],
+                relationFields: $relationFields,
+                scalarFields: $scalarFields,
+                storageByFieldId: $storageByFieldId,
+                optionLabelsByFieldId: $optionLabelsByFieldId,
+                booleanLabels: $booleanLabels,
+            );
+            $rows[] = $this->row(record: $record, customCells: $customCells);
         }
 
         return new DataGridResult($rows, $page->page(), $page->perPage(), $page->total());
@@ -179,19 +240,19 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
     /**
      * Builds one grid row with authorized relation labels
      *
-     * @param array<string,mixed> $article
-     * @param array<int,array<int,string>> $relations
+     * @param array<string,mixed> $record
+     * @param array<string,ScalarCell> $customCells
      */
-    private function row(array $article, array $relations): DataGridRowDefinition
+    private function row(array $record, array $customCells): DataGridRowDefinition
     {
-        $articleId = (int) $article['id'];
-        $locale = (string) $article['locale'];
-        $title = trim((string) ($article['title'] ?? ''));
+        $recordId = (int) $record['id'];
+        $locale = (string) $record['locale'];
+        $title = trim((string) ($record['title'] ?? ''));
         $displayTitle = $title === ''
             ? $this->translator->get('admin.datagrid.untitled')
             : $title;
-        $deleted = $article['deleted_at'] !== null;
-        $ownerId = $article['owner_id'] === null ? null : (int) $article['owner_id'];
+        $deleted = $record['deleted_at'] !== null;
+        $ownerId = $record['owner_id'] === null ? null : (int) $record['owner_id'];
         $editable = !$deleted && $this->authorization->canForOwner(
             $this->module->code() . '.edit',
             $this->module->code() . '.edit_own',
@@ -199,26 +260,30 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
         );
 
         return new DataGridRowDefinition(
-            id: $articleId,
+            id: $recordId,
             cells: [
-                ...$this->customCells($article, $relations),
+                ...$customCells,
                 'title' => new StackedCell(
                     value: $displayTitle,
-                    secondary: (string) ($article['canonical_path'] ?? ''),
-                    url: $editable ? $this->editUrl($articleId, $locale) : null,
+                    secondary: (string) ($record['canonical_path'] ?? ''),
+                    url: $editable ? $this->editUrl($recordId, $locale) : null,
                 ),
                 'state' => new StatusCell(
-                    $this->publicationStateLabel((int) $article['publication_state']),
-                    (int) $article['publication_state'] === CmsPublicationState::Published->value ? StatusVariant::Success : StatusVariant::Muted,
+                    value: $this->publicationStateLabel((int) $record['publication_state']),
+                    variant: (int) $record['publication_state'] === CmsPublicationState::Published->value ? StatusVariant::Success : StatusVariant::Muted,
                 ),
-                'publishedAt' => new ScalarCell($this->formatDateTime($article['published_at'] ?? null)),
-                'owner' => new ScalarCell((string) ($article['owner_name'] ?? '—')),
-                'createdAt' => $this->auditMetadataCell($article['created_at'] ?? null, $article['created_by_name'] ?? null),
-                'updatedAt' => $this->auditMetadataCell($article['updated_at'] ?? null, $article['updated_by_name'] ?? null),
-                'deletedAt' => $this->auditMetadataCell($article['deleted_at'] ?? null, $article['deleted_by_name'] ?? null),
+                'publishedAt' => DateTimeCell::fromDatabase(
+                    value: $record['published_at'] ?? null,
+                    locale: $this->translator->locale(),
+                    includeSeconds: false,
+                ),
+                'owner' => new ScalarCell((string) ($record['owner_name'] ?? '—')),
+                'createdAt' => $this->auditMetadataCell($record['created_at'] ?? null, $record['created_by_name'] ?? null),
+                'updatedAt' => $this->auditMetadataCell($record['updated_at'] ?? null, $record['updated_by_name'] ?? null),
+                'deletedAt' => $this->auditMetadataCell($record['deleted_at'] ?? null, $record['deleted_by_name'] ?? null),
             ],
             actions: $this->rowActions(
-                articleId: $articleId,
+                recordId: $recordId,
                 ownerId: $ownerId,
                 contentLocale: $locale,
                 deleted: $deleted,
@@ -241,7 +306,7 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
      * @return list<DataGridRowActionDefinition>
      */
     private function rowActions(
-        int $articleId,
+        int $recordId,
         ?int $ownerId,
         string $contentLocale,
         bool $deleted,
@@ -251,7 +316,7 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
             $actions[] = (new DataGridRowActionDefinition(
                 key: 'edit',
                 label: $this->translator->get('admin.common.edit'),
-                url: $this->editUrl($articleId, $contentLocale),
+                url: $this->editUrl($recordId, $contentLocale),
                 method: 'GET',
             ))->withIcon(AdminIcon::PencilSquare);
         }
@@ -262,7 +327,7 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
             $action = $this->actionPresentation->rowAction(
                 moduleCode: $this->module->code(),
                 action: $lifecycleAction,
-                entityId: $articleId,
+                entityId: $recordId,
             );
             if ($action !== null) {
                 $actions[] = $action;
@@ -276,45 +341,33 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
     {
         $date = trim((string) $date);
         $actor = trim((string) $actor);
+        $dateCell = DateTimeCell::fromDatabase(
+            value: $date,
+            locale: $this->translator->locale(),
+            includeSeconds: false,
+        );
 
         return new StackedCell(
-            value: $this->formatDateTime($date),
+            value: (string) $dateCell->displayValue(),
             secondary: $date === '' || $actor === '' ? '—' : $actor,
         );
     }
 
-    private function formatDateTime(mixed $value): string
-    {
-        $text = trim((string) $value);
-        if ($text === '') {
-            return '—';
-        }
-
-        $date = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $text);
-        if ($date === false) {
-            return $text;
-        }
-
-        return $date->format(match ($this->translator->locale()) {
-            'en' => 'M j, Y H:i',
-            default => 'd. m. Y H:i',
-        });
-    }
-
-    private function editUrl(int $articleId, ?string $contentLocale = null): string
+    private function editUrl(int $recordId, ?string $contentLocale = null): string
     {
         $url = $this->urls->route(
             $this->routes->managementRouteName($this->module->segment(), 'edit'),
-            ['module' => $this->module->segment(), 'id' => $articleId],
+            ['module' => $this->module->segment(), 'id' => $recordId],
         );
 
         return $contentLocale === null ? $url : $url . '?locale=' . rawurlencode($contentLocale);
     }
 
     /**
+     * @param list<array<string,mixed>> $fields
      * @return list<DataGridColumnDefinition>
      */
-    private function customColumns(): array
+    private function customColumns(array $fields): array
     {
         return array_map(static fn(array $field): DataGridColumnDefinition => new DataGridColumnDefinition(
             'field_' . $field['id'],
@@ -323,16 +376,17 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
             configurable: true,
             visibleByDefault: false,
             label: (string) $field['name'],
-        ), $this->gridFields());
+        ), $fields);
     }
 
     /**
+     * @param list<array<string,mixed>> $fields
      * @return list<DataGridFilterDefinition>
      */
-    private function customFilters(): array
+    private function customFilters(array $fields): array
     {
         $filters = [];
-        foreach ($this->gridFields() as $field) {
+        foreach ($fields as $field) {
             if ($field['kind'] === 'relation') {
                 $filters[] = new DataGridFilterDefinition(
                     'field_' . $field['id'],
@@ -387,28 +441,61 @@ final readonly class RecordDataGrid implements DataGridProviderInterface
      *
      * @param array<string,mixed> $row
      * @param array<int,array<int,string>> $relations
+     * @param list<array<string,mixed>> $relationFields
+     * @param list<array<string,mixed>> $scalarFields
+     * @param array<int,string> $storageByFieldId
+     * @param array<int,array<int|string,string>> $optionLabelsByFieldId
+     * @param array<int,string> $booleanLabels
      * @return array<string,ScalarCell>
      */
-    private function customCells(array $row, array $relations): array
-    {
+    private function customCells(
+        array $row,
+        array $relations,
+        array $relationFields,
+        array $scalarFields,
+        array $storageByFieldId,
+        array $optionLabelsByFieldId,
+        array $booleanLabels,
+    ): array {
         $cells = [];
-        foreach ($this->values->relationFields() as $field) {
+        foreach ($relationFields as $field) {
             $fieldId = (int) $field['id'];
             $labels = array_values($relations[$fieldId] ?? []);
             $cells['field_' . $fieldId] = new ScalarCell($labels === [] ? '—' : implode(', ', $labels));
         }
-        foreach ($this->values->scalarFields() as $field) {
-            $key = 'field_' . $field['id'];
+        foreach ($scalarFields as $field) {
+            $fieldId = (int) $field['id'];
+            $key = 'field_' . $fieldId;
             $value = $row[$key] ?? null;
-            $storage = $this->types->get((string) $field['kind'])->storage();
+            $storage = $storageByFieldId[$fieldId];
             if ($storage === 'option' && $value !== null) {
-                $value = array_column($field['options'], 'name', 'id')[$value] ?? '';
+                $value = $optionLabelsByFieldId[$fieldId][$value] ?? '';
             } elseif ($storage === 'boolean' && $value !== null) {
-                $value = $this->translator->get('content-types.editor.' . ((int) $value === 1 ? 'yes' : 'no'));
+                $value = $booleanLabels[(int) $value === 1 ? 1 : 0];
+            } elseif ($storage === 'decimal' && $value !== null) {
+                $value = $this->formatDecimal((string) $value);
             }
             $cells[$key] = new ScalarCell($value === null ? '—' : strip_tags((string) $value));
         }
         return $cells;
+    }
+
+    /**
+     * Formats an exact stored decimal without losing significant digits
+     */
+    private function formatDecimal(string $value): string
+    {
+        if (str_contains($value, '.')) {
+            $value = rtrim(rtrim($value, '0'), '.');
+        }
+        if ($value === '-0') {
+            $value = '0';
+        }
+
+        return match ($this->translator->locale()) {
+            'en' => $value,
+            default => str_replace('.', ',', $value),
+        };
     }
 
     /**

@@ -16,6 +16,7 @@ namespace Lemonade\Cms\ContentTypes\Field;
 
 use DateTimeImmutable;
 use Lemonade\Cms\ContentTypes\Exception\DefinitionValidationException;
+use Lemonade\Cms\ContentTypes\Validation\UniqueFieldValuesRule;
 use Lemonade\Framework\Localization\TranslatorInterface;
 use Lemonade\Framework\Support\Slug\Slugger;
 use Lemonade\Framework\Validation\FormValidation;
@@ -207,6 +208,7 @@ final readonly class FieldValidation
             $this->fail('options', 'option');
         }
         $options = [];
+        $seenCodes = [];
         foreach ($input as $item) {
             if (!is_array($item)) {
                 $this->fail('options', 'option');
@@ -216,9 +218,10 @@ final readonly class FieldValidation
             } catch (DefinitionValidationException) {
                 $this->fail('options', 'option');
             }
-            if (in_array($option['code'], array_column($options, 'code'), true)) {
+            if (isset($seenCodes[$option['code']])) {
                 $this->fail('options', 'duplicate');
             }
+            $seenCodes[$option['code']] = true;
             $options[] = $option;
         }
 
@@ -249,6 +252,107 @@ final readonly class FieldValidation
         }
 
         return $value === '1' ? 1 : 0;
+    }
+
+    /**
+     * Validates the optional unique-value flag against one field type capability
+     *
+     * @param array<string,mixed> $input
+     */
+    public function uniqueValueFlag(array $input, bool $supported): int
+    {
+        $value = $this->text($input + ['unique_value' => 0], 'unique_value');
+        $this->check(
+            ['unique_value' => $value],
+            ValidationSchema::create()
+                ->field('unique_value', $this->translator->get('content-types.fields.unique_value'))
+                ->inList(
+                    $supported ? ['0', '1'] : ['0'],
+                    $this->translator->get('content-types.validation.irrelevant'),
+                )
+                ->end(),
+        );
+
+        return (int) $value;
+    }
+
+    /**
+     * Rejects a non-empty default for a unique field through the standard validation pipeline
+     */
+    public function uniqueValueDefault(int $enabled, int|string|null $default): void
+    {
+        if ($enabled !== 1) {
+            return;
+        }
+
+        $this->check(
+            ['default_value' => $default],
+            ValidationSchema::create()
+                ->field('default_value', $this->translator->get('content-types.fields.default_value'))
+                ->inList([''], $this->translator->get('content-types.validation.unique_value_default'))
+                ->end(),
+        );
+    }
+
+    /**
+     * Uses the package validation rule to inspect all stored values before enabling uniqueness
+     */
+    public function uniqueFieldValues(int $fieldId, string $label): void
+    {
+        $this->check(
+            ['definition' => $fieldId],
+            ValidationSchema::create()
+                ->field('definition', $label)
+                ->custom(
+                    UniqueFieldValuesRule::NAME,
+                    message: $this->translator->get('validation.is_unique'),
+                )
+                ->end(),
+        );
+    }
+
+    /**
+     * Validates one binary identity through the framework database uniqueness rule
+     */
+    public function uniqueValueHash(
+        string $field,
+        string $label,
+        ?string $hash,
+        int $recordId,
+        bool $localized,
+    ): void {
+        $table = $localized
+            ? 'cms_content_record_translation_value'
+            : 'cms_content_record_value';
+        $this->check(
+            [$field => $hash, 'record_id' => $recordId],
+            ValidationSchema::create()
+                ->field($field, $label)
+                ->isUniqueExcept($table . '.unique_value_hash.record_id')
+                ->end(),
+        );
+    }
+
+    /**
+     * Maps the final database guard to the standard framework uniqueness message
+     */
+    public function failUniqueValue(string $field, string $label): never
+    {
+        $message = $this->translator->get('validation.is_unique');
+        throw new DefinitionValidationException([
+            $field => str_replace(['{field}', '{param}'], [$label, ''], $message),
+        ]);
+    }
+
+    /**
+     * Maps a definition backfill collision to the same framework uniqueness message
+     */
+    public function failUniqueDefinition(): never
+    {
+        $this->failUniqueValue(
+            'definition',
+            $this->translator->get('content-types.fields.unique_value'),
+        );
     }
 
     private function number(string $value, int $scale, string $field): string

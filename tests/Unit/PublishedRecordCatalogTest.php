@@ -15,9 +15,7 @@ declare(strict_types=1);
 namespace Lemonade\Cms\ContentTypes\Tests\Unit;
 
 use InvalidArgumentException;
-use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Public\Internal\PublishedRecordCatalog;
 use Lemonade\Cms\ContentTypes\Public\Internal\PublishedRecordFieldDefinition;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
@@ -47,10 +45,16 @@ final class PublishedRecordCatalogTest extends TestCase
         $modules = self::createStub(PublicModuleStateResolverInterface::class);
         $modules->method('isDiscoveredInstalledAndEnabled')->willReturn(true);
 
-        $records = new RecordModel($database, new FieldTypeRegistry([]), $types);
-        $definitions = new DefinitionModel($database, $fieldsByType);
+        $definitions = new DefinitionModel(
+            database: $database,
+            fieldCatalog: $fieldsByType,
+            moduleCatalog: $types,
+        );
 
-        return new PublishedRecordCatalog($records, $definitions, $modules);
+        return new PublishedRecordCatalog(
+            definitions: $definitions,
+            modules: $modules,
+        );
     }
 
     /**

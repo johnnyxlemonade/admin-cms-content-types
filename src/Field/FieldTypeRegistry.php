@@ -27,6 +27,8 @@ use LogicException;
  */
 final readonly class FieldTypeRegistry
 {
+    private const array UNIQUE_VALUE_TYPES = ['text', 'integer', 'decimal', 'date', 'datetime', 'select'];
+
     /** @var array<string,FieldTypeInterface> */
     private array $types;
 
@@ -91,6 +93,14 @@ final readonly class FieldTypeRegistry
     public static function isRepeater(string $kind): bool
     {
         return $kind === 'repeater';
+    }
+
+    /**
+     * Reports whether scalar values of one field kind can be unique
+     */
+    public static function supportsUniqueValue(string $kind): bool
+    {
+        return in_array($kind, self::UNIQUE_VALUE_TYPES, true);
     }
 
     /**
@@ -160,6 +170,9 @@ final readonly class FieldTypeRegistry
             }
             if ($scalar) {
                 $controls[] = Field::toggle('localized', labelKey: 'content-types.fields.localized');
+            }
+            if (self::supportsUniqueValue($code)) {
+                $controls[] = Field::toggle('unique_value', labelKey: 'content-types.fields.unique_value');
             }
             $controls[] = Field::textarea('help', labelKey: 'content-types.fields.help');
             if ($relation) {
@@ -253,6 +266,7 @@ final readonly class FieldTypeRegistry
             unset($field['relation_target_type_id'], $field['relation_multiple']);
         }
         $field['id'] = (int) $field['id'];
+        $field['unique_value'] = (int) ($field['unique_value'] ?? 0);
         $field['key'] = 'f' . $field['id'];
         $field['archived'] = $field['archived_at'] !== null;
         $options = [];

@@ -192,7 +192,11 @@ final class PublishedRecordRelationsIntegrationTest extends TestCase
             array_map(static fn($record): int => $record->getId(), $public->related('integration', $id, 'related', $publicCs)),
         );
 
-        $recordModel->saveRelation($id, $typeId, $relationFieldId, $otherTypeId, [$targetId, $secondTargetId]);
+        $recordModel->saveRelations(
+            sourceId: $id,
+            sourceTypeId: $typeId,
+            relations: [$relationFieldId => ['targetTypeId' => $otherTypeId, 'ids' => [$targetId, $secondTargetId]]],
+        );
 
         self::assertSame(
             [$targetId, $secondTargetId],
@@ -388,7 +392,11 @@ final class PublishedRecordRelationsIntegrationTest extends TestCase
 
         $publicCs = PublicLocaleResolution::route('cs', 'cs', '');
 
-        $recordModel->saveRelation($secondTargetId, $otherTypeId, $selfField, $otherTypeId, [$extraTarget]);
+        $recordModel->saveRelations(
+            sourceId: $secondTargetId,
+            sourceTypeId: $otherTypeId,
+            relations: [$selfField => ['targetTypeId' => $otherTypeId, 'ids' => [$extraTarget]]],
+        );
         $publishedExtra = [
             'locale' => 'cs',
             'title' => 'Extra target',
@@ -400,7 +408,11 @@ final class PublishedRecordRelationsIntegrationTest extends TestCase
             CmsContentInput::fromEditor($publishedExtra),
             RecordData::fromEditor($publishedExtra),
         );
-        $recordModel->saveRelation($extraTarget, $otherTypeId, $selfField, $otherTypeId, [$secondTargetId]);
+        $recordModel->saveRelations(
+            sourceId: $extraTarget,
+            sourceTypeId: $otherTypeId,
+            relations: [$selfField => ['targetTypeId' => $otherTypeId, 'ids' => [$secondTargetId]]],
+        );
         $singlePublic = $this->getEnvironment()->createPublicReader();
         $batchPublic = $this->getEnvironment()->createPublicReader();
         $singleQueryCount = $instrumentation->collect(static function (DatabaseMeasurements $measurements) use (
@@ -533,7 +545,11 @@ final class PublishedRecordRelationsIntegrationTest extends TestCase
         );
 
         $extraTarget = $targetLifecycle->createDraft(7, 'cs');
-        $recordModel->saveRelation($secondTargetId, $otherTypeId, $selfField, $otherTypeId, [$extraTarget]);
+        $recordModel->saveRelations(
+            sourceId: $secondTargetId,
+            sourceTypeId: $otherTypeId,
+            relations: [$selfField => ['targetTypeId' => $otherTypeId, 'ids' => [$extraTarget]]],
+        );
         $instrumentation->collect(static function (DatabaseMeasurements $measurements) use (
             $recordModel,
             $id,

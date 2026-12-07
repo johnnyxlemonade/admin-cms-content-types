@@ -48,6 +48,18 @@ final readonly class IntegerFieldType implements FieldTypeInterface
 
     public function editorValues(array $field): array
     {
-        return (new DecimalFieldType())->editorValues(['default_decimal' => $field['default_integer'] ?? null] + $field);
+        $values = [
+            'default_value' => $field['default_integer'] ?? null,
+            'min_number' => $field['min_number'] ?? null,
+            'max_number' => $field['max_number'] ?? null,
+        ];
+        foreach ($values as &$value) {
+            if (is_string($value) && str_contains($value, '.')) {
+                $value = rtrim(rtrim($value, '0'), '.');
+            }
+        }
+        unset($value);
+
+        return $values;
     }
 }

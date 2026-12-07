@@ -41,6 +41,23 @@ final class PublishedRecordSelector
 {
     private const int HYDRATION_BATCH_SIZE = 500;
 
+    private const array RECORD_PROJECTION = [
+        'a.id',
+        'a.author_name',
+        'a.recommended',
+        'a.show_author',
+        'a.sharing_enabled',
+        'a.show_published_at',
+        'a.show_thumbnail',
+        'a.show_reading_time',
+        'a.show_tags',
+        't.title',
+        't.page_title',
+        't.meta_description',
+        't.keywords',
+        't.published_at',
+    ];
+
     /**
      * Visibility established by lighter selections within this reader and locale
      *
@@ -276,9 +293,7 @@ final class PublishedRecordSelector
         $language = $locale->getLocale();
         $fields = $this->catalog->getFieldsByCode($type);
 
-        $this->validateFieldFilters($fields, $criteria);
-        $this->validateSearchFields($fields, $criteria);
-        $this->validateRanges($fields, $criteria);
+        $this->validateCriteria($fields, $criteria);
 
         $recordIds = $criteria->getRecordIds();
         if (!$type->enabled() || $language === null || $recordIds === []) {
@@ -289,20 +304,12 @@ final class PublishedRecordSelector
             return null;
         }
 
-        $query = $this->publishedQuery($type, $language, $criteria->getTag());
-        if ($recordIds !== null) {
-            $query = $query->whereIn('a.id', $recordIds);
-        }
-        $query = $this->applyScalarFilters($query, $fields, $criteria);
-        $query = $this->applyRelationFilters($query, $fields, $criteria, $language);
-
-        if ($query === null) {
-            return null;
-        }
-
-        $query = $this->applyRelationPresence($query, $fields, $criteria);
-        $query = $this->applySearch($query, $fields, $criteria, $language);
-        return $this->applyRanges($query, $fields, $criteria);
+        return $this->applyCriteria(
+            query: $this->publishedQuery($type, $language, $criteria->getTag()),
+            fields: $fields,
+            criteria: $criteria,
+            language: $language,
+        );
     }
 
     /**
@@ -328,8 +335,7 @@ final class PublishedRecordSelector
         $language = $locale->getLocale();
         $fields = $this->catalog->getFieldsByCode($type);
 
-        $this->validateFieldFilters($fields, $criteria);
-        $this->validateRanges($fields, $criteria);
+        $this->validateCriteria($fields, $criteria);
         $direction = $this->sortDirection($criteria);
         $sortColumn = $this->resolveSortExpression($fields, $criteria->getSortBy());
 
@@ -338,19 +344,16 @@ final class PublishedRecordSelector
             return [];
         }
 
-        $query = $this->publishedScope($type, $language)->select(['a.id']);
-        if ($recordIds !== null) {
-            $query = $query->whereIn('a.id', $recordIds);
-        }
-        $query = $this->applyScalarFilters($query, $fields, $criteria);
-        $query = $this->applyRelationFilters($query, $fields, $criteria, $language);
+        $query = $this->applyCriteria(
+            query: $this->publishedScope($type, $language)->select(['a.id']),
+            fields: $fields,
+            criteria: $criteria,
+            language: $language,
+        );
 
         if ($query === null) {
             return [];
         }
-
-        $query = $this->applyRelationPresence($query, $fields, $criteria);
-        $query = $this->applyRanges($query, $fields, $criteria);
 
         $query = $this->applySorting($query, $criteria, $sortColumn, $direction);
         $query = $query->orderBy('a.id', 'DESC');
@@ -359,10 +362,14 @@ final class PublishedRecordSelector
             $query = $query->limit($limit);
         }
 
-        return array_map(
-            static fn(array $row): int => (int) $row['id'],
-            $query->getArray(),
-        );
+        $ids = [];
+        foreach ($query->getArray() as $row) {
+            $id = (int) $row['id'];
+            $this->visibleIds[$type->id()][$language][$id] = true;
+            $ids[] = $id;
+        }
+
+        return $ids;
     }
 
     /**
@@ -386,37 +393,56 @@ final class PublishedRecordSelector
         }
 
         $types = [];
+        $typesByCode = [];
+        $requestedIdsByType = [];
         $missingIdsByType = [];
         foreach ($recordIdsByType as $typeCode => $recordIds) {
             $type = $this->catalog->getType($typeCode);
             $types[$type->id()] = $type;
+            $typesByCode[$typeCode] = $type;
+            $requestedIdsByType[$typeCode] = [];
 
             if (!$type->enabled()) {
                 continue;
             }
 
+            $seenIds = [];
             foreach ($recordIds as $recordId) {
                 if (!is_int($recordId) || $recordId < 1) {
                     throw new InvalidArgumentException('Record identifiers must be positive integers.');
                 }
+                if (isset($seenIds[$recordId])) {
+                    continue;
+                }
+                $seenIds[$recordId] = true;
+                $requestedIdsByType[$typeCode][] = $recordId;
 
                 if ($this->hydrator->getHydratedRecord($type->id(), $language, $recordId, $locale->getDefaultLocale()) === null) {
                     $missingIdsByType[$type->id()][] = $recordId;
                 }
             }
-
-            $missingIdsByType[$type->id()] = array_values(array_unique($missingIdsByType[$type->id()] ?? []));
         }
 
-        $rowsByType = $this->publishedRowsForTypes($types, $missingIdsByType, $language);
+        if (count($missingIdsByType) === 1) {
+            $typeId = array_key_first($missingIdsByType);
+            $rows = $this->publishedQuery($types[$typeId], $language)
+                ->whereIn('a.id', $missingIdsByType[$typeId])
+                ->getArray();
+            $rowsByType = [
+                $typeId => array_map(PublishedRecordBaseRow::fromRow(...), $rows),
+            ];
+        } else {
+            $rowsByType = $this->publishedRowsForTypes($types, $missingIdsByType, $language);
+        }
         $this->hydrator->hydrateRowsForTypes($types, $rowsByType, $locale);
 
-        foreach ($recordIdsByType as $typeCode => $recordIds) {
-            $type = $this->catalog->getType($typeCode);
-            foreach (array_values(array_unique($recordIds)) as $recordId) {
+        foreach ($requestedIdsByType as $typeCode => $recordIds) {
+            $type = $typesByCode[$typeCode];
+            foreach ($recordIds as $recordId) {
                 $record = $this->hydrator->getHydratedRecord($type->id(), $language, $recordId, $locale->getDefaultLocale());
 
                 if ($record !== null) {
+                    $this->visibleIds[$type->id()][$language][$recordId] = true;
                     $result[$typeCode][] = $record;
                 }
             }
@@ -589,8 +615,8 @@ final class PublishedRecordSelector
         int $targetId,
         string $language,
     ): array {
-        $rows = $this->database->table('cms_content_record_relation relation')
-            ->select(['a.id', 'relation.field_id'])
+        $query = $this->database->table('cms_content_record_relation relation')
+            ->select(['a.id', 'a.type_id', 'relation.field_id'])
             ->joinOn('cms_content_record a', 'a.id', '=', 'relation.source_record_id')
             ->joinOn('cms_content_record_translation t', 't.record_id', '=', 'a.id')
             ->joinOn('cms_content_type type', 'type.id', '=', 'a.type_id')
@@ -598,22 +624,15 @@ final class PublishedRecordSelector
             ->whereIn('a.type_id', array_values(array_unique($sourceTypeIds)))
             ->whereIn('relation.field_id', $fieldIds)
             ->where('relation.target_record_id', $targetId)
-            ->where('a.deleted_at', null)
-            ->where('type.enabled', 1)
-            ->where('type.deleted_at', null)
-            ->where('language.enabled', 1)
-            ->where('t.publication_state', CmsPublicationState::Published->value)
-            ->where('t.published_at !=', null)
-            ->where('t.published_at <=', date('Y-m-d H:i:s'))
-            ->whereRaw("TRIM(t.title) <> ''")
-            ->where('t.locale', $language)
             ->orderBy('relation.sort_order')
-            ->orderBy('relation.id')
-            ->getArray();
+            ->orderBy('relation.id');
+        $rows = $this->applyPublicationConditions($query, $language)->getArray();
 
         $sourceIdsByField = [];
         foreach ($rows as $row) {
-            $sourceIdsByField[(int) $row['field_id']][] = (int) $row['id'];
+            $sourceId = (int) $row['id'];
+            $this->visibleIds[(int) $row['type_id']][$language][$sourceId] = true;
+            $sourceIdsByField[(int) $row['field_id']][] = $sourceId;
         }
 
         return $sourceIdsByField;
@@ -627,12 +646,11 @@ final class PublishedRecordSelector
      */
     public function visibleRecordIds(RecordModule $type, array $recordIds, string $language): array
     {
-        $visibleIds = [];
+        $recordIds = array_values(array_unique($recordIds));
         $uncheckedIds = [];
         foreach ($recordIds as $recordId) {
-            if (isset($this->visibleIds[$type->id()][$language][$recordId]) || $this->hydrator->hasHydratedRecord($type->id(), $language, $recordId)) {
-                $visibleIds[] = $recordId;
-            } else {
+            if (!isset($this->visibleIds[$type->id()][$language][$recordId])
+                && !$this->hydrator->hasHydratedRecord($type->id(), $language, $recordId)) {
                 $uncheckedIds[] = $recordId;
             }
         }
@@ -642,47 +660,17 @@ final class PublishedRecordSelector
                 ->select(['a.id'])
                 ->whereIn('a.id', $uncheckedIds)
                 ->getArray();
-            array_push(
-                $visibleIds,
-                ...array_map(static fn(array $row): int => (int) $row['id'], $visibleRows),
-            );
-        }
-
-        return $visibleIds;
-    }
-
-    /**
-     * Returns visible records while reusing records already hydrated in this reader scope
-     *
-     * @param list<int> $ids
-     * @return list<PublishedRecord>
-     */
-    public function publishedRecordsByIds(
-        RecordModule $type,
-        array $ids,
-        PublicLocaleResolution $locale,
-    ): array {
-        $language = $locale->getLocale() ?? throw new \LogicException('Missing public locale.');
-        $missingIds = array_values(array_filter(
-            $ids,
-            fn(int $id): bool => $this->hydrator->getHydratedRecord($type->id(), $language, $id, $locale->getDefaultLocale()) === null,
-        ));
-
-        if ($missingIds !== []) {
-            $rows = $this->publishedQuery($type, $language)->whereIn('a.id', $missingIds)->getArray();
-            $this->hydrator->hydrate($type, array_map(PublishedRecordBaseRow::fromRow(...), $rows), $locale);
-        }
-
-        $records = [];
-        foreach ($ids as $id) {
-            $record = $this->hydrator->getHydratedRecord($type->id(), $language, $id, $locale->getDefaultLocale());
-
-            if ($record !== null) {
-                $records[] = $record;
+            foreach ($visibleRows as $row) {
+                $recordId = (int) $row['id'];
+                $this->visibleIds[$type->id()][$language][$recordId] = true;
             }
         }
 
-        return $records;
+        return array_values(array_filter(
+            $recordIds,
+            fn(int $recordId): bool => isset($this->visibleIds[$type->id()][$language][$recordId])
+                || $this->hydrator->hasHydratedRecord($type->id(), $language, $recordId),
+        ));
     }
 
     /**
@@ -849,6 +837,46 @@ final class PublishedRecordSelector
         }
 
         return $query;
+    }
+
+    /**
+     * Validates all field-based criteria before checking publication availability
+     *
+     * @param array<string,PublishedRecordFieldDefinition> $fields
+     */
+    private function validateCriteria(array $fields, PublishedRecordCriteria $criteria): void
+    {
+        $this->validateFieldFilters($fields, $criteria);
+        $this->validateSearchFields($fields, $criteria);
+        $this->validateRanges($fields, $criteria);
+    }
+
+    /**
+     * Applies validated record, scalar, relation, search and range criteria
+     *
+     * @param array<string,PublishedRecordFieldDefinition> $fields
+     */
+    private function applyCriteria(
+        QueryBuilder $query,
+        array $fields,
+        PublishedRecordCriteria $criteria,
+        string $language,
+    ): ?QueryBuilder {
+        $recordIds = $criteria->getRecordIds();
+        if ($recordIds !== null) {
+            $query = $query->whereIn('a.id', $recordIds);
+        }
+
+        $query = $this->applyScalarFilters($query, $fields, $criteria);
+        $query = $this->applyRelationFilters($query, $fields, $criteria, $language);
+        if ($query === null) {
+            return null;
+        }
+
+        $query = $this->applyRelationPresence($query, $fields, $criteria);
+        $query = $this->applySearch($query, $fields, $criteria, $language);
+
+        return $this->applyRanges($query, $fields, $criteria);
     }
 
     /**
@@ -1137,26 +1165,8 @@ final class PublishedRecordSelector
      */
     private function publishedQuery(RecordModule $type, string $locale, ?string $tag = null): QueryBuilder
     {
-        $displayColumns = [
-            'a.recommended',
-            'a.show_author',
-            'a.sharing_enabled',
-            'a.show_published_at',
-            'a.show_thumbnail',
-            'a.show_reading_time',
-            'a.show_tags',
-        ];
         $query = $this->publishedScope($type, $locale)
-            ->select([
-                'a.id',
-                'a.author_name',
-                ...$displayColumns,
-                't.title',
-                't.page_title',
-                't.meta_description',
-                't.keywords',
-                't.published_at',
-            ])
+            ->select(self::RECORD_PROJECTION)
             ->selectRaw('t.id AS translation_id, t.updated_at AS translation_updated_at, route.path AS canonical_path');
 
         return $tag === null ? $query : $query->whereRaw(
@@ -1180,7 +1190,17 @@ final class PublishedRecordSelector
                 [$type->code(), ''],
                 'LEFT',
             )
-            ->where('a.type_id', $type->id())
+            ->where('a.type_id', $type->id());
+
+        return $this->applyPublicationConditions($query, $locale);
+    }
+
+    /**
+     * Applies the publication rules shared by single- and multi-type reads
+     */
+    private function applyPublicationConditions(QueryBuilder $query, ?string $locale = null): QueryBuilder
+    {
+        $query = $query
             ->where('a.deleted_at', null)
             ->where('type.enabled', 1)
             ->where('type.deleted_at', null)
@@ -1215,43 +1235,18 @@ final class PublishedRecordSelector
             return [];
         }
 
-        $displayColumns = [
-            'a.recommended',
-            'a.show_author',
-            'a.sharing_enabled',
-            'a.show_published_at',
-            'a.show_thumbnail',
-            'a.show_reading_time',
-            'a.show_tags',
-        ];
-        $rows = $this->database->table('cms_content_record a')
+        $query = $this->database->table('cms_content_record a')
             ->select([
-                'a.id',
+                ...self::RECORD_PROJECTION,
                 'a.type_id',
-                'a.author_name',
-                ...$displayColumns,
-                't.title',
-                't.page_title',
-                't.meta_description',
-                't.keywords',
-                't.published_at',
             ])
             ->selectRaw('t.id AS translation_id, t.updated_at AS translation_updated_at')
             ->joinOn('cms_content_record_translation t', 't.record_id', '=', 'a.id')
             ->joinOn('cms_content_type type', 'type.id', '=', 'a.type_id')
             ->joinOn('system_language language', 'language.code', '=', 't.locale')
             ->whereIn('a.id', array_values(array_unique($recordIds)))
-            ->whereIn('a.type_id', array_keys($recordIdsByType))
-            ->where('a.deleted_at', null)
-            ->where('type.enabled', 1)
-            ->where('type.deleted_at', null)
-            ->where('language.enabled', 1)
-            ->where('t.publication_state', CmsPublicationState::Published->value)
-            ->where('t.published_at !=', null)
-            ->where('t.published_at <=', date('Y-m-d H:i:s'))
-            ->whereRaw("TRIM(t.title) <> ''")
-            ->where('t.locale', $language)
-            ->getArray();
+            ->whereIn('a.type_id', array_keys($recordIdsByType));
+        $rows = $this->applyPublicationConditions($query, $language)->getArray();
 
         if ($rows === []) {
             return [];

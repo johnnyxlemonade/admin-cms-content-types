@@ -33,7 +33,10 @@ final readonly class TextareaFieldType implements FieldTypeInterface
 
     public function ruleControls(): array
     {
-        return (new TextFieldType())->ruleControls();
+        return [
+            'min_length' => Field::number('min_length', labelKey: 'content-types.fields.min_length')->attributes(['min' => '0', 'step' => '1']),
+            'max_length' => Field::number('max_length', labelKey: 'content-types.fields.max_length')->attributes(['min' => '0', 'step' => '1']),
+        ];
     }
 
     public function control(string $name, ?string $labelKey = null): AdminEditorInputFieldDefinition

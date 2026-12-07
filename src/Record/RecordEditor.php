@@ -91,13 +91,17 @@ final readonly class RecordEditor implements
                 ),
                 new EditorFieldDefinition(name: 'published_at', type: 'text', readOnly: false, permission: $this->module->code() . '.publish_own'),
                 new EditorFieldDefinition(name: 'author_name', type: 'text', readOnly: false, permission: null),
-                ...CmsDisplaySettings::fields(),
+                ...($this->module->displaySettingsEnabled() ? CmsDisplaySettings::fields() : []),
                 ...$contentFields,
                 new EditorFieldDefinition(name: 'locale', type: 'text', readOnly: false, permission: null),
                 new EditorFieldDefinition(name: 'title', type: 'text', readOnly: false, permission: null),
-                new EditorFieldDefinition(name: 'page_title', type: 'text', readOnly: false, permission: null),
-                new EditorFieldDefinition(name: 'meta_description', type: 'text', readOnly: false, permission: null),
-                new EditorFieldDefinition(name: 'keywords', type: 'text', readOnly: false, permission: null),
+                ...($this->module->seoEnabled()
+                    ? [
+                        new EditorFieldDefinition(name: 'page_title', type: 'text', readOnly: false, permission: null),
+                        new EditorFieldDefinition(name: 'meta_description', type: 'text', readOnly: false, permission: null),
+                        new EditorFieldDefinition(name: 'keywords', type: 'text', readOnly: false, permission: null),
+                    ]
+                    : []),
                 ...($this->module->tagsEnabled()
                     ? [new EditorFieldDefinition(name: 'tags', type: 'text', readOnly: false, permission: null)]
                     : []),
@@ -108,18 +112,18 @@ final readonly class RecordEditor implements
     public function loadAccessDecision(int $id): bool
     {
         return $this->authorization->canForOwner(
-            $this->module->code() . '.view',
-            $this->module->code() . '.view_own',
-            $this->content->ownerId($id),
+            globalPermission: $this->module->code() . '.view',
+            ownPermission: $this->module->code() . '.view_own',
+            ownerId: $this->content->ownerId($id),
         );
     }
 
     public function saveAccessDecision(int $id): bool
     {
         return $this->authorization->canForOwner(
-            $this->module->code() . '.edit',
-            $this->module->code() . '.edit_own',
-            $this->content->ownerId($id),
+            globalPermission: $this->module->code() . '.edit',
+            ownPermission: $this->module->code() . '.edit_own',
+            ownerId: $this->content->ownerId($id),
         );
     }
 
@@ -130,20 +134,20 @@ final readonly class RecordEditor implements
         }
 
         return $this->authorization->canForOwner(
-            $this->module->code() . '.publish',
-            $this->module->code() . '.publish_own',
-            $this->content->ownerId($id),
+            globalPermission: $this->module->code() . '.publish',
+            ownPermission: $this->module->code() . '.publish_own',
+            ownerId: $this->content->ownerId($id),
         );
     }
 
     public function updateData(int $id): array
     {
-        $article = $this->content->findForEditor($id);
-        if ($article === null) {
+        $record = $this->content->findForEditor($id);
+        if ($record === null) {
             throw new EditorEntityNotFoundException('Content record not found.');
         }
 
-        return ['article' => $article, 'locales' => $this->content->editorLocales($id)];
+        return ['record' => $record, 'locales' => $this->content->editorLocales($id)];
     }
 
     public function createData(): array
@@ -151,7 +155,7 @@ final readonly class RecordEditor implements
         $locales = $this->languages->enabledLocales();
 
         return [
-            'article' => [
+            'record' => [
                 'id' => null,
                 'author_name' => null,
                 ...CmsContentInput::DISPLAY_DEFAULTS,
@@ -168,7 +172,10 @@ final readonly class RecordEditor implements
 
     public function updateValidationSchema(int $id): ValidationSchema
     {
-        $schema = $this->validation->forUpdate();
+        $schema = $this->validation->forUpdate(
+            seoEnabled: $this->module->seoEnabled(),
+            displaySettingsEnabled: $this->module->displaySettingsEnabled(),
+        );
         foreach ($this->values->scalarFields() as $field) {
             $schema->field('field_' . $field['id'], (string) $field['name']);
         }
@@ -187,9 +194,7 @@ final readonly class RecordEditor implements
     {
         try {
             $actorId = $this->actors->requireLocalUser()->id();
-            if (!$this->module->tagsEnabled()) {
-                $data['tags'] = $this->storedTags($id, (string) ($data['locale'] ?? ''));
-            }
+            $data = $this->preserveDisabledCapabilities($id, $data);
             $this->service->save(
                 $actorId,
                 $id,
@@ -213,7 +218,7 @@ final readonly class RecordEditor implements
                 'id' => $id,
                 'editUrl' => $this->editUrl($id, (string) $data['locale']),
                 'editorFields' => isset($data['publication_state'])
-                    ? CmsPublicationEditorValues::forLocale($this->updateData($id)['article']['translations'], (string) $data['locale'])
+                    ? CmsPublicationEditorValues::forLocale($this->updateData($id)['record']['translations'], (string) $data['locale'])
                     : [],
             ],
             messageKey: 'records.editor.updated',
@@ -225,7 +230,7 @@ final readonly class RecordEditor implements
         try {
             $actorId = $this->actors->requireLocalUser()->id();
             $locale = $this->languages->defaultLocale();
-            $articleId = $this->service->createDraft($actorId, $locale);
+            $recordId = $this->service->createDraft($actorId, $locale);
         } catch (DefinitionValidationException $exception) {
             throw new EditorValidationException(implode(' ', $exception->errors()), previous: $exception, errors: $exception->errors());
         } catch (CmsContentValidationException $exception) {
@@ -240,40 +245,64 @@ final readonly class RecordEditor implements
 
         return new EditorSaveResult(
             data: [
-                'id' => $articleId,
-                'editUrl' => $this->editUrl($articleId, $locale),
+                'id' => $recordId,
+                'editUrl' => $this->editUrl($recordId, $locale),
             ],
             messageKey: 'records.editor.created',
         );
     }
 
-    private function editUrl(int $articleId, string $locale): string
+    private function editUrl(int $recordId, string $locale): string
     {
         return $this->urls->route(
             $this->routes->managementRouteName($this->module->segment(), 'edit'),
-            ['module' => $this->module->segment(), 'id' => $articleId, 'locale' => $locale],
+            ['module' => $this->module->segment(), 'id' => $recordId, 'locale' => $locale],
         );
     }
 
     /**
-     * Preserves localized tags while the type-level capability is disabled
+     * Preserves stored values and rejects submitted changes for disabled capabilities
      *
-     * @return list<string>
+     * @param array<string,mixed> $data
+     * @return array<string,mixed>
      */
-    private function storedTags(int $id, string $locale): array
+    private function preserveDisabledCapabilities(int $id, array $data): array
     {
-        $article = $this->content->findForEditor($id);
-        foreach ($article['translations'] ?? [] as $translation) {
-            if (($translation['locale'] ?? null) === $locale) {
-                $tags = $translation['tags'] ?? null;
-                if (!is_array($tags)) {
-                    return [];
-                }
+        if ($this->module->seoEnabled()
+            && $this->module->displaySettingsEnabled()
+            && $this->module->tagsEnabled()
+        ) {
+            return $data;
+        }
 
-                return array_values(array_filter($tags, is_string(...)));
+        $record = $this->content->findForEditor($id)
+            ?? throw new EditorEntityNotFoundException('Content record not found.');
+        $locale = (string) ($data['locale'] ?? '');
+        $translation = null;
+        foreach ($record['translations'] ?? [] as $candidate) {
+            if (($candidate['locale'] ?? null) === $locale) {
+                $translation = $candidate;
+                break;
             }
         }
 
-        return [];
+        if (!$this->module->seoEnabled()) {
+            foreach (['page_title', 'meta_description', 'keywords'] as $field) {
+                $data[$field] = $translation[$field] ?? null;
+            }
+        }
+        if (!$this->module->displaySettingsEnabled()) {
+            foreach (CmsContentInput::DISPLAY_DEFAULTS as $field => $default) {
+                $data[$field] = (int) ($record[$field] ?? $default);
+            }
+        }
+        if (!$this->module->tagsEnabled()) {
+            $tags = $translation['tags'] ?? null;
+            $data['tags'] = is_array($tags)
+                ? array_values(array_filter($tags, is_string(...)))
+                : [];
+        }
+
+        return $data;
     }
 }

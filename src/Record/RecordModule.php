@@ -31,6 +31,8 @@ use Lemonade\Cms\Content\CmsContentDefinition;
  */
 final readonly class RecordModule implements AdminModuleDefinitionInterface, AdminModuleFileCapabilitiesInterface
 {
+    public const int TITLE_MAXIMUM_LENGTH = 255;
+
     /**
      * Configures one dynamic content module and its optional capabilities
      *
@@ -48,6 +50,10 @@ final readonly class RecordModule implements AdminModuleDefinitionInterface, Adm
         private bool $tagsEnabled = false,
         private array $routePrefixes = [],
         private int $navigationOrder = 60,
+        private bool $canonicalUrlEnabled = true,
+        private bool $seoEnabled = true,
+        private bool $displaySettingsEnabled = true,
+        private ?int $routeBaseRelationFieldId = null,
     ) {}
 
     /**
@@ -95,6 +101,26 @@ final readonly class RecordModule implements AdminModuleDefinitionInterface, Adm
         return $this->routePrefixes[$locale] ?? '';
     }
 
+    public function canonicalUrlEnabled(): bool
+    {
+        return $this->canonicalUrlEnabled;
+    }
+
+    public function seoEnabled(): bool
+    {
+        return $this->seoEnabled;
+    }
+
+    public function displaySettingsEnabled(): bool
+    {
+        return $this->displaySettingsEnabled;
+    }
+
+    public function routeBaseRelationFieldId(): ?int
+    {
+        return $this->routeBaseRelationFieldId;
+    }
+
     public function code(): string
     {
         return 'cms.type_' . $this->id;
@@ -136,6 +162,8 @@ final readonly class RecordModule implements AdminModuleDefinitionInterface, Adm
             rootScope: ['type_id' => $this->id],
             hasBodyColumns: false,
             routePrefixes: $this->routePrefixes,
+            canonicalUrlEnabled: $this->canonicalUrlEnabled,
+            titleMaximumLength: self::TITLE_MAXIMUM_LENGTH,
         );
     }
 

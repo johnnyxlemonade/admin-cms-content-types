@@ -157,6 +157,7 @@ final class DefinitionValidationTest extends DefinitionTestCase
                 ],
             ]],
             'rows' => [['columns' => [['field' => 'sections', 'span' => 12]]]],
+            'tabs' => [],
         ];
 
         $field = $this->validation()->prepare($definition, [], [])[0];
@@ -196,6 +197,7 @@ final class DefinitionValidationTest extends DefinitionTestCase
                 'children' => $children,
             ]],
             'rows' => [['columns' => [['field' => 'sections', 'span' => 12]]]],
+            'tabs' => [],
         ], [], []);
     }
 
@@ -230,7 +232,7 @@ final class DefinitionValidationTest extends DefinitionTestCase
     }
 
     /**
-     * @return array{fields:list<array<string,mixed>>,rows:list<array<string,mixed>>}
+     * @return array{fields:list<array<string,mixed>>,rows:list<array<string,mixed>>,tabs:list<array<string,mixed>>}
      */
     private function presentationDefinition(): array
     {
@@ -243,6 +245,7 @@ final class DefinitionValidationTest extends DefinitionTestCase
                 ['columns' => [['field' => 'a', 'span' => 12]]],
                 ['columns' => [['field' => 'b', 'span' => 12]]],
             ],
+            'tabs' => [],
         ];
     }
 }

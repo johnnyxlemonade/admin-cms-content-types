@@ -261,8 +261,7 @@ final readonly class PublishedRecordRelations
             return $result;
         }
 
-        $sourceTypeCodesByFieldId = [];
-        $sourceTypeIds = [];
+        $candidates = [];
         $targetTypes = [];
         foreach ($relationFieldsByType as $typeCode => $fieldCode) {
             $sourceType = $this->catalog->getType($typeCode);
@@ -273,26 +272,44 @@ final readonly class PublishedRecordRelations
                 continue;
             }
 
-            $sourceTypeCodesByFieldId[$field->getFieldId()] = $typeCode;
-            $sourceTypeIds[] = $sourceType->id();
+            $candidates[] = [
+                'sourceTypeCode' => $typeCode,
+                'sourceTypeId' => $sourceType->id(),
+                'fieldId' => $field->getFieldId(),
+                'targetTypeId' => $targetType->id(),
+            ];
             $targetTypes[$targetType->id()] = $targetType;
         }
 
-        foreach ($targetTypes as $targetType) {
-            if ($this->selector->visibleRecordIds($targetType, [$targetId], $language) === []) {
-                return $result;
+        $visibleTargetTypes = [];
+        foreach ($targetTypes as $targetTypeId => $targetType) {
+            if ($this->selector->visibleRecordIds(
+                type: $targetType,
+                recordIds: [$targetId],
+                language: $language,
+            ) !== []) {
+                $visibleTargetTypes[$targetTypeId] = true;
             }
         }
 
+        $sourceTypeCodesByFieldId = [];
+        $sourceTypeIds = [];
+        foreach ($candidates as $candidate) {
+            if (!isset($visibleTargetTypes[$candidate['targetTypeId']])) {
+                continue;
+            }
+            $sourceTypeCodesByFieldId[$candidate['fieldId']] = $candidate['sourceTypeCode'];
+            $sourceTypeIds[$candidate['sourceTypeId']] = true;
+        }
         if ($sourceTypeCodesByFieldId === []) {
             return $result;
         }
 
         $sourceIdsByField = $this->selector->referencingSourceIds(
-            $sourceTypeIds,
-            array_keys($sourceTypeCodesByFieldId),
-            $targetId,
-            $language,
+            sourceTypeIds: array_map(intval(...), array_keys($sourceTypeIds)),
+            fieldIds: array_map(intval(...), array_keys($sourceTypeCodesByFieldId)),
+            targetId: $targetId,
+            language: $language,
         );
         foreach ($sourceIdsByField as $fieldId => $sourceIds) {
             $typeCode = $sourceTypeCodesByFieldId[$fieldId] ?? null;
@@ -321,7 +338,7 @@ final readonly class PublishedRecordRelations
     }
 
     /**
-     * Hydrates visible targets per relation field and preserves their source and link order
+     * Hydrates visible targets in shared type batches and preserves source and link order
      *
      * @param array<string,array<int,list<PublishedRecord>>> $result
      * @param array<int,PublishedRecordRelationDefinition> $relationDefinitions
@@ -334,33 +351,52 @@ final readonly class PublishedRecordRelations
         array $links,
         PublicLocaleResolution $locale,
     ): array {
-        foreach ($relationDefinitions as $fieldId => $field) {
-            $targetType = $this->catalog->findEnabledType($field->getTargetTypeId());
-
-            if ($targetType === null) {
+        $targetTypes = [];
+        $resolvedTargetTypeIds = [];
+        foreach ($relationDefinitions as $field) {
+            $targetTypeId = $field->getTargetTypeId();
+            if (isset($resolvedTargetTypeIds[$targetTypeId])) {
                 continue;
             }
-
-            $fieldLinks = array_values(array_filter(
-                $links,
-                static fn(PublishedRecordRelationLink $link): bool => $link->getFieldId() === $fieldId,
-            ));
-            $targetIds = array_values(array_unique(array_map(
-                static fn(PublishedRecordRelationLink $link): int => $link->getTargetId(),
-                $fieldLinks,
-            )));
-
-            $targetsById = [];
-            foreach ($this->selector->publishedRecordsByIds($targetType, $targetIds, $locale) as $target) {
-                $targetsById[$target->getId()] = $target;
+            $resolvedTargetTypeIds[$targetTypeId] = true;
+            $targetType = $this->catalog->findEnabledType($targetTypeId);
+            if ($targetType !== null) {
+                $targetTypes[$targetType->id()] = $targetType;
             }
+        }
 
-            foreach ($fieldLinks as $link) {
-                $target = $targetsById[$link->getTargetId()] ?? null;
+        $targetIdsByType = [];
+        foreach ($links as $link) {
+            $field = $relationDefinitions[$link->getFieldId()] ?? null;
+            if ($field !== null && isset($targetTypes[$field->getTargetTypeId()])) {
+                $targetType = $targetTypes[$field->getTargetTypeId()];
+                $targetIdsByType[$targetType->typeCode()][$link->getTargetId()] = true;
+            }
+        }
 
-                if ($target !== null) {
-                    $result[$field->getFieldCode()][$link->getSourceId()][] = $target;
-                }
+        $requestedIdsByType = [];
+        foreach ($targetIdsByType as $typeCode => $targetIds) {
+            $requestedIdsByType[$typeCode] = array_map(intval(...), array_keys($targetIds));
+        }
+        $recordsByType = $this->selector->recordsForTypes(
+            recordIdsByType: $requestedIdsByType,
+            locale: $locale,
+        );
+        $targetsByType = [];
+        foreach ($targetTypes as $targetTypeId => $targetType) {
+            foreach ($recordsByType[$targetType->typeCode()] ?? [] as $target) {
+                $targetsByType[$targetTypeId][$target->getId()] = $target;
+            }
+        }
+
+        foreach ($links as $link) {
+            $field = $relationDefinitions[$link->getFieldId()] ?? null;
+            if ($field === null) {
+                continue;
+            }
+            $target = $targetsByType[$field->getTargetTypeId()][$link->getTargetId()] ?? null;
+            if ($target !== null) {
+                $result[$field->getFieldCode()][$link->getSourceId()][] = $target;
             }
         }
 

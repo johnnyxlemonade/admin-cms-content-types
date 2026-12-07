@@ -14,22 +14,17 @@ declare(strict_types=1);
 
 namespace Lemonade\Cms\ContentTypes\Record;
 
-use Lemonade\Admin\Action\Presentation\AdminActionFormDefinition;
 use Lemonade\Admin\Authorization\AuthorizationService;
 use Lemonade\Admin\Cms\Content\CmsDisplaySettings;
-use Lemonade\Admin\DataGrid\DataGridIndexViewModel;
-use Lemonade\Admin\DataGrid\DataGridPrimaryAction;
 use Lemonade\Admin\Editor\AdminEditor\AdminEditorDefinition;
 use Lemonade\Admin\Editor\AdminEditor\Header\AdminEditorHeaderContextDefinition;
 use Lemonade\Admin\Editor\AdminEditor\Header\AdminEditorHeaderContextItem;
 use Lemonade\Admin\Editor\AdminEditor\Rendering\AdminEditorRenderContext;
 use Lemonade\Admin\Editor\EditorLoaded;
 use Lemonade\Admin\Editor\Exception\EditorEntityNotFoundException;
-use Lemonade\Admin\Icon\AdminIcon;
 use Lemonade\Admin\Identity\LocalUserDirectory;
 use Lemonade\Admin\Module\AdminModuleRouteResolver;
 use Lemonade\Admin\Page\Contract\ModuleEditorPageProviderInterface;
-use Lemonade\Admin\Page\Contract\ModuleIndexPageProviderInterface;
 use Lemonade\Admin\Page\ModulePage;
 use Lemonade\Admin\Presentation\AdminFileUploadCollection;
 use Lemonade\Admin\Presentation\AdminFileUploadComponent;
@@ -40,14 +35,13 @@ use Lemonade\Framework\Localization\TranslatorInterface;
 use Lemonade\Framework\Routing\UrlGenerator;
 
 /**
- * Builds Admin index and editor pages for one Content Type
+ * Builds the Admin editor page for one Content Type
  */
-final readonly class RecordPageProvider implements ModuleIndexPageProviderInterface, ModuleEditorPageProviderInterface
+final readonly class RecordPageProvider implements ModuleEditorPageProviderInterface
 {
     public function __construct(
         private RecordModule $module,
         private RecordValues $values,
-        private RecordDataGrid $grid,
         private AuthorizationService $authorization,
         private TranslatorInterface $translator,
         private UrlGenerator $urls,
@@ -57,62 +51,6 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
         private AdminFileUploadComponent $files,
         private CmsContentReadModel $content,
     ) {}
-
-    public function indexPermission(): string
-    {
-        return $this->module->code() . '.view_own';
-    }
-
-    public function index(string $locale): ModulePage
-    {
-        $viewModel = new DataGridIndexViewModel(
-            moduleCode: $this->module->segment(),
-            title: $this->module->name(),
-            description: $this->translator->get('records.list.description'),
-            endpoint: $this->urls->route(
-                name: 'admin.api.datagrid.index',
-                params: ['module' => $this->module->segment()],
-            ),
-            definition: $this->grid->dataGridDefinition(),
-            primaryAction: $this->createAction(),
-            loadingText: $this->translator->get('records.list.loading'),
-            emptyText: $this->translator->get('records.list.empty'),
-            errorText: $this->translator->get('admin.datagrid.errorDescription'),
-            translationGroup: 'records',
-            translateTitle: false,
-        );
-
-        return new ModulePage(
-            view: 'admin::datagrid.index',
-            title: $viewModel->title(),
-            data: ['dataGrid' => $viewModel, 'locale' => $locale],
-        );
-    }
-
-    private function createAction(): ?DataGridPrimaryAction
-    {
-        if (!$this->module->enabled() || !$this->authorization->hasPermission($this->module->code() . '.create')) {
-            return null;
-        }
-
-        return DataGridPrimaryAction::action(
-            translationKey: 'records.actions.create',
-            icon: AdminIcon::PlusLg,
-            form: new AdminActionFormDefinition(
-                id: 'content-record-create-form',
-                action: $this->urls->route(
-                    name: $this->routes->managementRouteName($this->module->segment(), 'store'),
-                    params: ['module' => $this->module->segment()],
-                ),
-                actionUrl: $this->urls->route(
-                    name: $this->routes->managementRouteName($this->module->segment(), 'ajax.create'),
-                    params: ['module' => $this->module->segment()],
-                ),
-                actionKey: 'create',
-                navigateToEditAfterCreate: true,
-            ),
-        );
-    }
 
     /**
      * Creation saves a draft immediately and redirects to its editor.
@@ -135,20 +73,20 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
     {
         $locales = $editor->data()['locales'];
         $selectedLocale = $this->resolveContentLocale($locales, $query);
-        $article = $editor->data()['article'];
+        $record = $editor->data()['record'];
         $otherPublishedLocale = array_filter(
-            $article['translations'],
+            $record['translations'],
             static fn(array $translation): bool => $translation['locale'] !== $selectedLocale['code']
                 && (int) $translation['publication_state'] === CmsPublicationState::Published->value,
         ) !== [];
-        $article['translations'] = array_values(array_filter(
-            $article['translations'],
+        $record['translations'] = array_values(array_filter(
+            $record['translations'],
             static fn(array $translation): bool => $translation['locale'] === $selectedLocale['code'],
         ));
         $context = $this->localeContext(
             locales: $locales,
             selectedLocale: $selectedLocale['code'],
-            articleId: $article['id'],
+            recordId: $record['id'],
         );
 
         return new ModulePage(
@@ -156,7 +94,7 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
             title: $this->translator->get('records.editor.title'),
             data: [
                 'adminEditor' => $this->editorDefinition(
-                    article: $article,
+                    record: $record,
                     contentLocale: $selectedLocale['code'],
                     otherPublishedLocale: $otherPublishedLocale,
                     context: $context,
@@ -164,12 +102,12 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
                     errors: $errors,
                 ),
                 'adminEditorContext' => new AdminEditorRenderContext(
-                    values: $this->editorValues($article, $selectedLocale['code']),
+                    values: $this->editorValues($record, $selectedLocale['code']),
                     oldInput: $input,
                     errors: $errors,
                     mode: 'edit',
                     moduleCode: $this->module->code(),
-                    entityId: (int) $article['id'],
+                    entityId: (int) $record['id'],
                 ),
                 'locale' => $locale,
             ],
@@ -179,38 +117,38 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
     /**
      * Builds the editor for the selected translation and submitted values
      *
-     * @param array<string,mixed> $article
+     * @param array<string,mixed> $record
      * @param array<string,mixed> $oldInput
      * @param array<string,string> $errors
      */
     private function editorDefinition(
-        array $article,
+        array $record,
         string $contentLocale,
         bool $otherPublishedLocale,
         AdminEditorHeaderContextDefinition $context,
         array $oldInput,
         array $errors,
     ): AdminEditorDefinition {
-        $ownerId = $article['owner_id'] === null ? null : (int) $article['owner_id'];
+        $ownerId = $record['owner_id'] === null ? null : (int) $record['owner_id'];
         $canAssignOwner = $this->authorization->hasPermission($this->module->code() . '.assign_owner')
             && $this->authorization->canForOwner($this->module->code() . '.view', $this->module->code() . '.view_own', $ownerId);
         $canEdit = $this->authorization->canForOwner(
-            $this->module->code() . '.edit',
-            $this->module->code() . '.edit_own',
-            $ownerId,
+            globalPermission: $this->module->code() . '.edit',
+            ownPermission: $this->module->code() . '.edit_own',
+            ownerId: $ownerId,
         );
 
         $canPublish = $this->authorization->canForOwner(
-            $this->module->code() . '.publish',
-            $this->module->code() . '.publish_own',
-            $ownerId,
+            globalPermission: $this->module->code() . '.publish',
+            ownPermission: $this->module->code() . '.publish_own',
+            ownerId: $ownerId,
         );
         $ownerOptions = $canAssignOwner ? $this->ownerOptions() : [];
-        $articleId = (int) $article['id'];
+        $recordId = (int) $record['id'];
         $galleryUpload = $this->module->galleryEnabled()
             ? $this->files->collection(
                 module: $this->module->code(),
-                entityId: $articleId,
+                entityId: $recordId,
                 usage: 'gallery',
                 labelKey: 'admin.file_upload.gallery',
                 helpKey: 'admin.file_upload.gallery_help',
@@ -220,7 +158,7 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
         $attachmentUpload = $this->module->attachmentsEnabled()
             ? $this->files->collection(
                 module: $this->module->code(),
-                entityId: $articleId,
+                entityId: $recordId,
                 usage: 'attachment',
                 labelKey: 'admin.file_upload.attachments',
                 helpKey: 'admin.file_upload.attachments_help',
@@ -230,23 +168,23 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
         $thumbnailUpload = $this->module->thumbnailEnabled()
             ? $this->files->collection(
                 module: $this->module->code(),
-                entityId: $articleId,
+                entityId: $recordId,
                 usage: 'thumbnail',
                 labelKey: 'records.fields.thumbnail',
                 helpKey: 'records.editor.thumbnail.help',
                 editable: $canEdit,
-                alt: (string) ($article['translations'][0]['title'] ?? ''),
+                alt: (string) ($record['translations'][0]['title'] ?? ''),
             )
             : null;
 
         return $this->adminEditorDefinitions->create(
-            article: $article,
+            record: $record,
             contentLocale: $contentLocale,
             canPublish: $canPublish,
             canAssignOwner: $canAssignOwner,
             otherPublishedLocale: $otherPublishedLocale,
             ownerOptions: $ownerOptions,
-            mediaUploads: $this->mediaUploads($articleId, $canEdit),
+            mediaUploads: $this->mediaUploads($recordId, $canEdit),
             context: $context,
             galleryUpload: $galleryUpload,
             attachmentUpload: $attachmentUpload,
@@ -260,36 +198,36 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
     }
 
     /**
-     * @param array<string,mixed> $article
+     * @param array<string,mixed> $record
      * @return array<string,mixed>
      */
-    private function editorValues(array $article, string $contentLocale): array
+    private function editorValues(array $record, string $contentLocale): array
     {
-        $translation = $article['translations'][0] ?? [];
+        $translation = $record['translations'][0] ?? [];
         $canonicalPath = trim((string) ($translation['canonical_path'] ?? ''), '/');
-        $ownerId = $article['owner_id'] === null ? null : (int) $article['owner_id'];
+        $ownerId = $record['owner_id'] === null ? null : (int) $record['owner_id'];
         $publicationState = CmsPublicationState::from((int) ($translation['publication_state'] ?? CmsPublicationState::New->value));
 
         return [
-            ...$this->values->editorValues((int) $article['id'], $contentLocale),
+            ...$this->values->editorValues((int) $record['id'], $contentLocale),
             'title' => (string) ($translation['title'] ?? ''),
-            'author_name' => (string) ($article['author_name'] ?? ''),
+            'author_name' => (string) ($record['author_name'] ?? ''),
             'tags' => $translation['tags'] ?? [],
             'page_title' => (string) ($translation['page_title'] ?? ''),
             'meta_description' => (string) ($translation['meta_description'] ?? ''),
             'keywords' => (string) ($translation['keywords'] ?? ''),
             'url_segment' => $canonicalPath === '' ? '' : basename($canonicalPath),
-            ...CmsDisplaySettings::values($article),
+            ...CmsDisplaySettings::values($record),
             'publication_state' => $publicationState->getEditorValue(),
             'published_at' => (string) ($translation['published_at'] ?? ''),
-            'created_by_name' => (string) ($article['created_by_name'] ?? '—'),
-            'created_at' => (string) ($article['created_at'] ?? ''),
-            'updated_by_name' => (string) ($article['updated_by_name'] ?? '—'),
-            'updated_at' => (string) ($article['updated_at'] ?? ''),
-            'owner_name' => (string) ($article['owner_name'] ?? '—'),
+            'created_by_name' => (string) ($record['created_by_name'] ?? '—'),
+            'created_at' => (string) ($record['created_at'] ?? ''),
+            'updated_by_name' => (string) ($record['updated_by_name'] ?? '—'),
+            'updated_at' => (string) ($record['updated_at'] ?? ''),
+            'owner_name' => (string) ($record['owner_name'] ?? '—'),
             'owner_id' => $ownerId === null ? '' : (string) $ownerId,
-            'deleted_by_name' => (string) ($article['deleted_by_name'] ?? '—'),
-            'deleted_at' => (string) ($article['deleted_at'] ?? ''),
+            'deleted_by_name' => (string) ($record['deleted_by_name'] ?? '—'),
+            'deleted_at' => (string) ($record['deleted_at'] ?? ''),
         ];
     }
 
@@ -336,7 +274,7 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
     /**
      * @param list<array<string,mixed>> $locales
      */
-    private function localeContext(array $locales, string $selectedLocale, ?int $articleId): AdminEditorHeaderContextDefinition
+    private function localeContext(array $locales, string $selectedLocale, ?int $recordId): AdminEditorHeaderContextDefinition
     {
         $items = [];
         foreach ($locales as $locale) {
@@ -352,7 +290,7 @@ final readonly class RecordPageProvider implements ModuleIndexPageProviderInterf
                 label: (string) $locale['name'],
                 href: $this->urls->route(
                     name: $this->routes->managementRouteName($this->module->segment(), 'edit'),
-                    params: ['module' => $this->module->segment(), 'id' => $articleId, 'locale' => $code],
+                    params: ['module' => $this->module->segment(), 'id' => $recordId, 'locale' => $code],
                 ),
                 active: $code === $selectedLocale,
                 secondary: $this->translator->get($statusKey),

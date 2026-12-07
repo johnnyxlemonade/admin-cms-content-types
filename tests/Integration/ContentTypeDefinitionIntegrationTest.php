@@ -19,7 +19,6 @@ use Lemonade\Admin\Cms\Content\CmsContentDataGrid;
 use Lemonade\Admin\DataGrid\Query\DataGridQuery;
 use Lemonade\Cms\Content\CmsContentReadModel;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Cms\ContentTypes\Tests\Integration\Support\ContentTypesIntegrationEnvironment;
 use Lemonade\Framework\Localization\TranslatorInterface;
@@ -65,7 +64,6 @@ final class ContentTypeDefinitionIntegrationTest extends TestCase
     {
         $database = $this->getEnvironment()->getDatabase();
         $definitions = new DefinitionModel($database);
-        $fieldTypes = $this->getEnvironment()->getFieldTypes();
 
         $typeId = $definitions->createType([
             'code' => 'integration',
@@ -82,7 +80,7 @@ final class ContentTypeDefinitionIntegrationTest extends TestCase
         self::assertSame(1, (int) $this->row($definitions->type($otherTypeId))['sort_order']);
 
         $definitions->updateType($typeId, ['sort_order' => 5], (int) $this->row($definitions->type($typeId))['revision']);
-        $orderedModules = (new RecordModel($database, $fieldTypes))->modules();
+        $orderedModules = (new DefinitionModel($database))->modules();
 
         self::assertSame(
             [$otherTypeId, $typeId],
@@ -90,12 +88,12 @@ final class ContentTypeDefinitionIntegrationTest extends TestCase
         );
 
         $definitions->updateType($otherTypeId, ['sort_order' => 5], (int) $this->row($definitions->type($otherTypeId))['revision']);
-        $tiedModules = (new RecordModel($database, $fieldTypes))->modules();
+        $tiedModules = (new DefinitionModel($database))->modules();
 
         self::assertSame([$typeId, $otherTypeId], array_map(static fn(RecordModule $module): int => $module->id(), $tiedModules));
 
         $definitions->updateType($otherTypeId, ['enabled' => 0], (int) $this->row($definitions->type($otherTypeId))['revision']);
-        $disabledModules = (new RecordModel($database, $fieldTypes))->modules();
+        $disabledModules = (new DefinitionModel($database))->modules();
 
         self::assertFalse($disabledModules[1]->enabled());
 

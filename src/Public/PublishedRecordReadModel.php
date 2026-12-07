@@ -51,7 +51,10 @@ final readonly class PublishedRecordReadModel
         PublicCmsUrlBuilder $urls,
         PublicModuleStateResolverInterface $modules,
     ) {
-        $catalog = new PublishedRecordCatalog($records, $definitions, $modules);
+        $catalog = new PublishedRecordCatalog(
+            definitions: $definitions,
+            modules: $modules,
+        );
         $hydrator = new PublishedRecordHydrator(
             database: $database,
             records: $records,

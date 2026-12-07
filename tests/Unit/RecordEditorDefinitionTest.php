@@ -120,8 +120,8 @@ final class RecordEditorDefinitionTest extends RecordValuesTestCase
                 new UrlGenerator($router),
                 new AdminModuleRouteResolver($modules),
             );
-            foreach ([['id' => 12, 'translations' => []], ['id' => 13, 'translations' => [['title' => 'Existing']]]] as $article) {
-                $editor = $definition->create($article, 'cs', false);
+            foreach ([['id' => 12, 'translations' => []], ['id' => 13, 'translations' => [['title' => 'Existing']]]] as $record) {
+                $editor = $definition->create($record, 'cs', false);
                 $header = $editor->header();
                 self::assertNotNull($header);
                 self::assertSame('records.editor.title', $header->titleKey());

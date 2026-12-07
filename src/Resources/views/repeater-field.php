@@ -96,7 +96,7 @@ $renderItem = static function (string $key, ?int $id, array $values) use (
     return (string) ob_get_clean();
 };
 ?>
-<div class="lm-form-group mb-4" data-lemonade-repeatable-group>
+<div class="lm-form-group mb-4" data-lemonade-repeatable-group data-lemonade-field="<?= e($fieldName) ?>" tabindex="-1">
     <h3 class="lm-form-label<?= (int) $definition['required'] === 1 ? ' required' : '' ?>"><?= e((string) $definition['name']) ?></h3>
     <?php if (($definition['help'] ?? '') !== ''): ?><p class="lm-form-help"><?= e((string) $definition['help']) ?></p><?php endif; ?>
     <input type="hidden" name="<?= e($fieldName) ?>_present" value="1">
@@ -104,7 +104,7 @@ $renderItem = static function (string $key, ?int $id, array $values) use (
         <?php foreach ($items as $item): ?><?= $renderItem($item['key'], $item['id'], $item['values']) ?><?php endforeach; ?>
     </div>
     <p class="lm-form-help" data-lemonade-repeatable-empty<?= $items === [] ? '' : ' hidden' ?> data-lemonade-i18n="records.repeater.empty"><?= e($helpers->lang('records.repeater.empty')) ?></p>
-    <?php if ($errors !== []): ?><p class="lm-form-help is-error"><?= e($errors[0]) ?></p><?php endif; ?>
+    <?php if ($errors !== []): ?><p class="lm-form-help is-error" data-lemonade-field-error="<?= e($fieldName) ?>"><?= e($errors[0]) ?></p><?php endif; ?>
     <button type="button" class="btn btn-outline-primary btn-sm" data-lemonade-repeatable-add><i class="bi bi-plus-lg me-1" aria-hidden="true"></i><span data-lemonade-i18n="records.repeater.add"><?= e($helpers->lang('records.repeater.add')) ?></span></button>
     <template data-lemonade-repeatable-template><?= $renderItem('__item__', null, []) ?></template>
 </div>

@@ -31,9 +31,13 @@ use Lemonade\Admin\Page\ModulePageRegistry;
 use Lemonade\Admin\Presentation\AdminFileUsageRegistry;
 use Lemonade\Cms\ContentTypes\ContentTypesModulePageProvider;
 use Lemonade\Cms\ContentTypes\DataGrid\ContentTypesDataGrid;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentFieldUniqueValues;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentLayoutTabs;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRecordRelations;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaterFieldLayout;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentRepeaters;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeOptionalSystemFeatures;
+use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeRelationRouteBase;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSortOrder;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeSystemMedia;
 use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeTagsAndRoutePrefixes;
@@ -41,11 +45,13 @@ use Lemonade\Cms\ContentTypes\Migrations\AddContentTypeThumbnail;
 use Lemonade\Cms\ContentTypes\Migrations\CreateContentFieldDefinitions;
 use Lemonade\Cms\ContentTypes\Migrations\CreateContentRecords;
 use Lemonade\Cms\ContentTypes\Migrations\CreateContentTypes;
+use Lemonade\Cms\ContentTypes\Migrations\ExpandContentRecordTitle;
 use Lemonade\Cms\ContentTypes\ModuleManifest;
 use Lemonade\Framework\Container\Container;
 use Lemonade\Framework\Core\Context\ApplicationContextFactory;
 use Lemonade\Framework\Database\Migration\MigrationRegistry;
 use Lemonade\Framework\Localization\TranslationResourceRegistry;
+use Lemonade\Framework\Validation\Rule\RuleRegistry;
 use Lemonade\Framework\View\ViewResourceRegistry;
 use PHPUnit\Framework\TestCase;
 
@@ -82,6 +88,7 @@ final class ModuleRegistrationTest extends TestCase
                 AdminFileUsageRegistry::class => new AdminFileUsageRegistry(),
                 TranslationResourceRegistry::class => new TranslationResourceRegistry(),
                 ClientTranslationGroupRegistry::class => new ClientTranslationGroupRegistry(),
+                RuleRegistry::class => new RuleRegistry(),
             ] as $service => $instance) {
                 $container->instance($service, $instance);
             }
@@ -111,7 +118,7 @@ final class ModuleRegistrationTest extends TestCase
             self::assertSame(ContentTypesDataGrid::class, $grids->providerServiceId(ModuleManifest::CODE));
             self::assertSame(ContentTypesModulePageProvider::class, $pages->indexProviderServiceId(ModuleManifest::CODE));
             self::assertTrue($editors->has(ModuleManifest::CODE));
-            self::assertSame([CreateContentTypes::identifier(), CreateContentFieldDefinitions::identifier(), CreateContentRecords::identifier(), AddContentTypeSystemMedia::identifier(), AddContentTypeThumbnail::identifier(), AddContentTypeTagsAndRoutePrefixes::identifier(), AddContentRecordRelations::identifier(), AddContentRepeaters::identifier(), AddContentTypeSortOrder::identifier(), AddContentRepeaterFieldLayout::identifier()], $migrations->identifiers());
+            self::assertSame([CreateContentTypes::identifier(), CreateContentFieldDefinitions::identifier(), CreateContentRecords::identifier(), AddContentTypeSystemMedia::identifier(), AddContentTypeThumbnail::identifier(), AddContentTypeTagsAndRoutePrefixes::identifier(), AddContentRecordRelations::identifier(), AddContentRepeaters::identifier(), AddContentTypeSortOrder::identifier(), AddContentRepeaterFieldLayout::identifier(), AddContentTypeOptionalSystemFeatures::identifier(), ExpandContentRecordTitle::identifier(), AddContentTypeRelationRouteBase::identifier(), AddContentLayoutTabs::identifier(), AddContentFieldUniqueValues::identifier()], $migrations->identifiers());
             self::assertTrue($container->get(ClientTranslationGroupRegistry::class)->has('content-types'));
             $audit = $container->get(AuditEventPresentationRegistry::class);
             self::assertSame('content-types.module.name', $audit->modulePresentation(ModuleManifest::CODE)?->nameKey());

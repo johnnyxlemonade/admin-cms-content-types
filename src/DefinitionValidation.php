@@ -20,6 +20,13 @@ use Lemonade\Cms\ContentTypes\Field\FieldTypeRegistry;
 use Lemonade\Cms\ContentTypes\Field\FieldValidation;
 use Lemonade\Framework\Validation\ValidationSchema;
 
+/**
+ * Validates type, field and layout definition payloads
+ *
+ * @phpstan-type DefinitionPayload array{fields:list<array<string,mixed>>,rows:list<array<string,mixed>>,tabs:list<array<string,mixed>>}
+ * @phpstan-type PreparedChild array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}
+ * @phpstan-type PreparedField array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<PreparedChild>,row:int|null}
+ */
 final readonly class DefinitionValidation
 {
     public function __construct(private FieldTypeRegistry $types, private FieldValidation $values) {}
@@ -41,6 +48,13 @@ final readonly class DefinitionValidation
     {
         $description = $this->values->text($input, 'description');
         $sortOrder = $this->values->text($input, 'sort_order');
+        $routeBaseRelationFieldId = $this->values->text($input, 'route_base_relation_field_id');
+        if ($routeBaseRelationFieldId !== '' && (
+            preg_match('/^[1-9][0-9]*$/D', $routeBaseRelationFieldId) !== 1
+            || filter_var($routeBaseRelationFieldId, FILTER_VALIDATE_INT) === false
+        )) {
+            $this->fail('route_base_relation_field_id', 'route_base_relation_field');
+        }
         $this->values->check(
             ['description' => $description, 'sort_order' => $sortOrder],
             ValidationSchema::create()
@@ -57,6 +71,10 @@ final readonly class DefinitionValidation
             'gallery_enabled' => $this->values->boolean($input, 'gallery_enabled'),
             'attachments_enabled' => $this->values->boolean($input, 'attachments_enabled'),
             'tags_enabled' => $this->values->boolean($input, 'tags_enabled'),
+            'canonical_url_enabled' => $this->values->boolean($input, 'canonical_url_enabled'),
+            'seo_enabled' => $this->values->boolean($input, 'seo_enabled'),
+            'display_settings_enabled' => $this->values->boolean($input, 'display_settings_enabled'),
+            'route_base_relation_field_id' => $routeBaseRelationFieldId === '' ? null : (int) $routeBaseRelationFieldId,
         ];
     }
 
@@ -102,16 +120,24 @@ final readonly class DefinitionValidation
             ->field('kind')->required()->inList($this->types->codes())
             ->field('sort_order')->required()->integer()->greaterThanOrEqualTo(0)->lessThanOrEqualTo(1000000)->end());
         $type = $this->types->get($kind);
+        $uniqueValue = $this->values->uniqueValueFlag(
+            $input,
+            FieldTypeRegistry::supportsUniqueValue($kind),
+        );
         foreach (array_diff($this->types->ruleNames(), array_keys($type->ruleControls())) as $rule) {
             if (isset($input[$rule]) && !in_array($input[$rule], ['', []], true)) {
                 $this->fail($rule, 'irrelevant');
             }
         }
         $definition = $type->validate($input, $this->values);
+        $storage = $type->storage();
+        $default = $storage === null ? null : ($definition['values']['default_' . $storage] ?? null);
+        $this->values->uniqueValueDefault($uniqueValue, $default);
         $definition['values'] = $identity + [
             'kind' => $kind,
             'required' => $this->values->boolean($input, 'required'),
             'localized' => $this->values->boolean($input, 'localized'),
+            'unique_value' => $uniqueValue,
             'sort_order' => (int) $input['sort_order'],
             'help' => $this->values->text($input, 'help'),
         ] + $definition['values'] + $this->types->emptyValues();
@@ -141,8 +167,18 @@ final readonly class DefinitionValidation
         $this->values->fail($field, $reason);
     }
 
+    public function failUniqueDefinition(): never
+    {
+        $this->values->failUniqueDefinition();
+    }
+
+    public function uniqueFieldValues(int $fieldId, string $label): void
+    {
+        $this->values->uniqueFieldValues($fieldId, $label);
+    }
+
     /**
-     * @return array{fields:list<array<string,mixed>>,rows:list<array<string,mixed>>}
+     * @return DefinitionPayload
      */
     public function definition(mixed $payload): array
     {
@@ -157,7 +193,7 @@ final readonly class DefinitionValidation
         if (!is_array($data)) {
             $this->fail('definition', 'invalid');
         }
-        foreach (['fields', 'rows'] as $key) {
+        foreach (['fields', 'rows', 'tabs'] as $key) {
             if (!isset($data[$key]) || !is_array($data[$key]) || !array_is_list($data[$key]) || count($data[$key]) > 100) {
                 $this->fail('definition', 'invalid');
             }
@@ -168,16 +204,33 @@ final readonly class DefinitionValidation
             }
         }
 
-        return ['fields' => $data['fields'], 'rows' => $data['rows']];
+        $tabs = $data['tabs'];
+        foreach ($tabs as &$tab) {
+            if (!is_array($tab) || !is_string($tab['name'] ?? null)) {
+                $this->fail('definition', 'invalid');
+            }
+            $tab['name'] = trim($tab['name']);
+            if ($tab['name'] === '' || mb_strlen($tab['name']) > 180) {
+                $this->fail('definition', 'invalid');
+            }
+        }
+        unset($tab);
+
+        return [
+            'fields' => $data['fields'],
+            'rows' => $data['rows'],
+            'tabs' => $tabs,
+        ];
     }
 
     /**
-     * @param array{fields:list<array<string,mixed>>,rows:list<array<string,mixed>>} $definition
+     * @param DefinitionPayload $definition
      * @param list<array<string,mixed>> $storedFields
      * @param list<array<string,mixed>> $storedRows
-     * @return list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>,row:int|null}>
+     * @param list<array<string,mixed>> $storedTabs
+     * @return list<PreparedField>
      */
-    public function prepare(array $definition, array $storedFields, array $storedRows): array
+    public function prepare(array $definition, array $storedFields, array $storedRows, array $storedTabs = []): array
     {
         $existing = array_column($storedFields, null, 'id');
         $seenIds = [];
@@ -194,14 +247,15 @@ final readonly class DefinitionValidation
             if ($id !== null && (!is_int($id) || !isset($existing[$id]) || isset($seenIds[$id]))) {
                 $this->fail('definition', 'invalid');
             }
-            if ($id !== null) {
+            $storedField = $id === null ? null : $existing[$id];
+            if ($storedField !== null) {
                 $seenIds[$id] = true;
                 foreach (['code', 'kind'] as $immutable) {
-                    if (($input[$immutable] ?? null) !== $existing[$id][$immutable]) {
+                    if (($input[$immutable] ?? null) !== $storedField[$immutable]) {
                         $this->fail('definition', 'immutable');
                     }
                 }
-                $this->validateOptionIdentity($input, $existing[$id]);
+                $this->validateOptionIdentity($input, $storedField);
             }
             $input['sort_order'] = $index;
             try {
@@ -211,7 +265,7 @@ final readonly class DefinitionValidation
                 throw new DefinitionValidationException(['definition' => $label . ': ' . implode(' ', $exception->errors())]);
             }
             $field['children'] = $field['values']['kind'] === 'repeater'
-                ? $this->repeaterFields($input['children'] ?? null, $id === null ? [] : $existing[$id]['children'])
+                ? $this->repeaterFields($input['children'] ?? null, $storedField['children'] ?? [])
                 : [];
             $code = (string) $field['values']['code'];
             if (isset($codes[$code])) {
@@ -223,7 +277,7 @@ final readonly class DefinitionValidation
                 $this->fail('definition', 'invalid');
             }
             $archived = ($input['archived'] ?? false) === true;
-            $existingArchivedAt = $id === null ? null : ($existing[$id]['archived_at'] ?? null);
+            $existingArchivedAt = $storedField['archived_at'] ?? null;
             $field['values']['archived_at'] = $archived ? (string) ($existingArchivedAt ?? date('Y-m-d H:i:s')) : null;
             $field['values']['span'] = 12;
             $htmlId = $field['values']['html_id'] ?? 'field-' . $code;
@@ -240,7 +294,9 @@ final readonly class DefinitionValidation
         }
         return $this->layout(
             rows: $definition['rows'],
+            tabs: $definition['tabs'],
             storedRows: $storedRows,
+            storedTabs: $storedTabs,
             keys: $keys,
             prepared: $prepared,
         );
@@ -250,7 +306,7 @@ final readonly class DefinitionValidation
      * Validates the intentionally small child schema supported by repeaters
      *
      * @param list<array<string,mixed>> $stored
-     * @return list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>
+     * @return list<PreparedChild>
      */
     private function repeaterFields(mixed $input, array $stored): array
     {
@@ -352,22 +408,36 @@ final readonly class DefinitionValidation
 
     /**
      * @param list<array<string,mixed>> $rows
+     * @param list<array<string,mixed>> $tabs
      * @param list<array<string,mixed>> $storedRows
+     * @param list<array<string,mixed>> $storedTabs
      * @param array<string,int> $keys
-     * @param list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>,row:int|null}> $prepared
-     * @return list<array{id:int|null,values:array<string,int|string|null>,options:list<array{code:string,name:string}>,children:list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id:int|null,span:int}>,row:int|null}>
+     * @param list<PreparedField> $prepared
+     * @return list<PreparedField>
      */
-    private function layout(array $rows, array $storedRows, array $keys, array $prepared): array
-    {
-        $rowIds = array_map(intval(...), array_column($storedRows, 'id'));
+    private function layout(
+        array $rows,
+        array $tabs,
+        array $storedRows,
+        array $storedTabs,
+        array $keys,
+        array $prepared,
+    ): array {
+        $tabKeys = $this->layoutTabs($tabs, $storedTabs);
+        $storedRowIds = array_fill_keys(array_map(intval(...), array_column($storedRows, 'id')), true);
         $seenRows = [];
         $placed = [];
         foreach ($rows as $position => $row) {
             if (isset($row['id'])) {
-                if (!is_int($row['id']) || !in_array($row['id'], $rowIds, true) || isset($seenRows[$row['id']])) {
+                if (!is_int($row['id']) || !isset($storedRowIds[$row['id']]) || isset($seenRows[$row['id']])) {
                     $this->fail('definition', 'invalid');
                 }
                 $seenRows[$row['id']] = true;
+            }
+            $tabKey = $row['tab'] ?? null;
+            if (($tabKeys === [] && $tabKey !== null)
+                || ($tabKeys !== [] && (!is_string($tabKey) || !isset($tabKeys[$tabKey])))) {
+                $this->fail('definition', 'layout');
             }
             if (!isset($row['columns']) || !is_array($row['columns']) || !array_is_list($row['columns']) || $row['columns'] === []) {
                 $this->fail('definition', 'layout');
@@ -403,5 +473,35 @@ final readonly class DefinitionValidation
         }
 
         return $prepared;
+    }
+
+    /**
+     * Validates tab identities and returns their client keys
+     *
+     * @param list<array<string,mixed>> $tabs
+     * @param list<array<string,mixed>> $storedTabs
+     * @return array<string,true>
+     */
+    private function layoutTabs(array $tabs, array $storedTabs): array
+    {
+        $storedById = array_column($storedTabs, null, 'id');
+        $seenIds = [];
+        $keys = [];
+        foreach ($tabs as $tab) {
+            $key = $tab['key'] ?? null;
+            if (!is_string($key) || preg_match('/^[a-zA-Z0-9_-]{1,80}$/D', $key) !== 1 || isset($keys[$key])) {
+                $this->fail('definition', 'invalid');
+            }
+            $id = $tab['id'] ?? null;
+            if ($id !== null && (!is_int($id) || !isset($storedById[$id]) || isset($seenIds[$id]))) {
+                $this->fail('definition', 'invalid');
+            }
+            if ($id !== null) {
+                $seenIds[$id] = true;
+            }
+            $keys[$key] = true;
+        }
+
+        return $keys;
     }
 }

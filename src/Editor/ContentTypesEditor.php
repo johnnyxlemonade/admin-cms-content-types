@@ -59,6 +59,10 @@ final readonly class ContentTypesEditor implements EditorProviderInterface
                     'gallery_enabled',
                     'attachments_enabled',
                     'tags_enabled',
+                    'canonical_url_enabled',
+                    'seo_enabled',
+                    'display_settings_enabled',
+                    'route_base_relation_field_id',
                     'revision',
                     'definition',
                     ...$this->routePrefixFieldNames(),
@@ -79,8 +83,12 @@ final readonly class ContentTypesEditor implements EditorProviderInterface
             'gallery_enabled' => 0,
             'attachments_enabled' => 0,
             'tags_enabled' => 0,
+            'canonical_url_enabled' => 1,
+            'seo_enabled' => 1,
+            'display_settings_enabled' => 1,
+            'route_base_relation_field_id' => null,
             'revision' => 0,
-            'definition' => '{"fields":[],"rows":[]}',
+            'definition' => '{"fields":[],"rows":[],"tabs":[]}',
         ];
         foreach ($this->routePrefixFieldNames() as $field) {
             $type[$field] = '';
@@ -106,6 +114,10 @@ final readonly class ContentTypesEditor implements EditorProviderInterface
             ->field('gallery_enabled')->inList(['0', '1'])
             ->field('attachments_enabled')->inList(['0', '1'])
             ->field('tags_enabled')->inList(['0', '1'])
+            ->field('canonical_url_enabled')->inList(['0', '1'])
+            ->field('seo_enabled')->inList(['0', '1'])
+            ->field('display_settings_enabled')->inList(['0', '1'])
+            ->field('route_base_relation_field_id')->integer()
             ->field('revision')->integer()
             ->field('definition')->required()->maxLength(1000000);
         foreach ($this->routePrefixFieldNames() as $field) {
@@ -138,7 +150,11 @@ final readonly class ContentTypesEditor implements EditorProviderInterface
         try {
             $id = $this->definitions->save($id, $data);
         } catch (DefinitionValidationException $exception) {
-            throw new EditorValidationException(implode(' ', $exception->errors()), previous: $exception);
+            throw new EditorValidationException(
+                implode(' ', $exception->errors()),
+                previous: $exception,
+                errors: $exception->errors(),
+            );
         }
         $url = $this->urls->route('admin.cms.module.edit', ['module' => 'content-types', 'id' => $id]);
 

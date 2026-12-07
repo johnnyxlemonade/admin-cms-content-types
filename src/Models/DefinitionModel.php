@@ -15,6 +15,7 @@ declare(strict_types=1);
 namespace Lemonade\Cms\ContentTypes\Models;
 
 use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
+use Lemonade\Cms\ContentTypes\Record\RecordModule;
 use Lemonade\Framework\Database\Database;
 
 /**
@@ -23,19 +24,76 @@ use Lemonade\Framework\Database\Database;
 final class DefinitionModel
 {
     /**
+     * @var list<RecordModule>|null
+     */
+    private ?array $moduleCatalog;
+
+    /**
      * @var array<int,list<array<string,mixed>>>
      */
     private array $fieldCatalog = [];
 
     /**
      * @param array<int,list<array<string,mixed>>> $fieldCatalog
+     * @param list<RecordModule>|null $moduleCatalog
      */
     public function __construct(
         private readonly Database $database,
         array $fieldCatalog = [],
+        ?array $moduleCatalog = null,
         private ?ContentTypeBootstrapSnapshot $snapshot = null,
     ) {
         $this->fieldCatalog = $fieldCatalog;
+        $this->moduleCatalog = $moduleCatalog;
+    }
+
+    /**
+     * Returns enabled and disabled types so existing content stays manageable
+     *
+     * @return list<RecordModule>
+     */
+    public function modules(): array
+    {
+        if ($this->moduleCatalog !== null) {
+            return $this->moduleCatalog;
+        }
+        if ($this->snapshot !== null) {
+            return $this->moduleCatalog = $this->snapshot->modules();
+        }
+
+        $routePrefixes = [];
+        foreach ($this->database->table('cms_content_type_route_prefix')->getArray() as $row) {
+            $routePrefixes[(int) $row['type_id']][(string) $row['locale']] = (string) $row['path_prefix'];
+        }
+
+        $types = $this->database->table('cms_content_type')->orderBy('id', 'ASC')->getArray();
+        usort($types, static fn(array $left, array $right): int => [
+            (int) ($left['sort_order'] ?? 0),
+            (int) $left['id'],
+        ] <=> [
+            (int) ($right['sort_order'] ?? 0),
+            (int) $right['id'],
+        ]);
+
+        return $this->moduleCatalog = array_map(static fn(array $row, int $position): RecordModule => new RecordModule(
+            id: (int) $row['id'],
+            name: (string) $row['name'],
+            typeCode: (string) $row['code'],
+            enabled: (int) $row['enabled'] === 1 && $row['deleted_at'] === null,
+            description: $row['description'] === null ? null : (string) $row['description'],
+            galleryEnabled: (int) ($row['gallery_enabled'] ?? 0) === 1,
+            attachmentsEnabled: (int) ($row['attachments_enabled'] ?? 0) === 1,
+            thumbnailEnabled: (int) ($row['thumbnail_enabled'] ?? 0) === 1,
+            tagsEnabled: (int) ($row['tags_enabled'] ?? 0) === 1,
+            routePrefixes: $routePrefixes[(int) $row['id']] ?? [],
+            navigationOrder: 60 + $position,
+            canonicalUrlEnabled: (int) ($row['canonical_url_enabled'] ?? 1) === 1,
+            seoEnabled: (int) ($row['seo_enabled'] ?? 1) === 1,
+            displaySettingsEnabled: (int) ($row['display_settings_enabled'] ?? 1) === 1,
+            routeBaseRelationFieldId: isset($row['route_base_relation_field_id'])
+                ? (int) $row['route_base_relation_field_id']
+                : null,
+        ), $types, array_keys($types));
     }
 
     /**
@@ -52,6 +110,55 @@ final class DefinitionModel
             $options[(int) $type['id']] = $type['deleted_at'] === null ? $name : $name . ' (deleted)';
         }
         return $options;
+    }
+
+    /**
+     * Returns active single relation fields that can provide a canonical route base
+     *
+     * @return array<int,string>
+     */
+    public function routeBaseRelationOptions(int $typeId): array
+    {
+        $options = [];
+        foreach ($this->fields($typeId) as $field) {
+            if ($field['kind'] === 'relation'
+                && $field['archived_at'] === null
+                && (int) $field['relation_multiple'] === 0
+            ) {
+                $options[(int) $field['id']] = (string) $field['name'];
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * Returns stored relation route-base configurations after the caller has locked the graph
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    public function routeBaseRelationConfigurations(): array
+    {
+        $configurations = [];
+        foreach ($this->database->select(
+            'SELECT content_type.id AS source_type_id, content_type.route_base_relation_field_id, field.type_id AS field_type_id, field.kind, field.archived_at, field.relation_multiple, field.relation_target_type_id FROM cms_content_type content_type LEFT JOIN cms_content_field field ON field.id = content_type.route_base_relation_field_id WHERE content_type.route_base_relation_field_id IS NOT NULL ORDER BY content_type.id',
+        ) as $row) {
+            $configurations[(int) $row['source_type_id']] = $row;
+        }
+
+        return $configurations;
+    }
+
+    /**
+     * Locks type rows by ID so concurrent graph writers cannot validate stale edges
+     */
+    public function lockRouteBaseGraph(): void
+    {
+        $this->database->table('cms_content_type')
+            ->select(['id'])
+            ->orderBy('id', 'ASC')
+            ->lockForUpdate()
+            ->getArray();
     }
 
     /**
@@ -75,7 +182,7 @@ final class DefinitionModel
     /**
      * @return list<array<string,mixed>>
      */
-    public function fields(int $id, bool $lock = false): array
+    public function fields(int $id, bool $lock = false, bool $includeLayout = true): array
     {
         if (!$lock && $this->snapshot !== null && !isset($this->fieldCatalog[$id])) {
             $this->fieldCatalog += $this->snapshot->fields([$id]);
@@ -91,8 +198,9 @@ final class DefinitionModel
         $fields = $this->withFieldDetails(
             ($lock ? $query->lockForUpdate() : $query)->getArray(),
             $lock,
+            $includeLayout,
         );
-        if (!$lock) {
+        if (!$lock && $includeLayout) {
             $this->fieldCatalog[$id] = $fields;
         }
 
@@ -153,28 +261,66 @@ final class DefinitionModel
      * @param list<array<string,mixed>> $fields
      * @return list<array<string,mixed>>
      */
-    private function withFieldDetails(array $fields, bool $lock): array
+    private function withFieldDetails(array $fields, bool $lock, bool $includeLayout = true): array
     {
         $options = [];
         $children = [];
+        $layoutRows = [];
+        $layoutTabs = [];
         if ($fields !== []) {
-            $fieldIds = array_map(static fn(array $field): int => (int) $field['id'], $fields);
-            $optionQuery = $this->database->table('cms_content_field_option')
-                ->whereIn('field_id', $fieldIds)
-                ->orderBy('sort_order', 'ASC')->orderBy('id', 'ASC');
-            foreach (($lock ? $optionQuery->lockForUpdate() : $optionQuery)->getArray() as $option) {
-                $options[(int) $option['field_id']][] = $option;
+            $selectFieldIds = array_values(array_map(
+                static fn(array $field): int => (int) $field['id'],
+                array_filter($fields, static fn(array $field): bool => $field['kind'] === 'select'),
+            ));
+            if ($selectFieldIds !== []) {
+                $optionQuery = $this->database->table('cms_content_field_option')
+                    ->whereIn('field_id', $selectFieldIds)
+                    ->orderBy('sort_order', 'ASC')->orderBy('id', 'ASC');
+                foreach (($lock ? $optionQuery->lockForUpdate() : $optionQuery)->getArray() as $option) {
+                    $options[(int) $option['field_id']][] = $option;
+                }
             }
-            $childQuery = $this->database->table('cms_content_repeater_field')
-                ->whereIn('field_id', $fieldIds)
-                ->orderBy('sort_order', 'ASC')->orderBy('id', 'ASC');
-            foreach (($lock ? $childQuery->lockForUpdate() : $childQuery)->getArray() as $child) {
-                $children[(int) $child['field_id']][] = $child;
+            $repeaterFieldIds = array_values(array_map(
+                static fn(array $field): int => (int) $field['id'],
+                array_filter($fields, static fn(array $field): bool => $field['kind'] === 'repeater'),
+            ));
+            if ($repeaterFieldIds !== []) {
+                $childQuery = $this->database->table('cms_content_repeater_field')
+                    ->whereIn('field_id', $repeaterFieldIds)
+                    ->orderBy('sort_order', 'ASC')->orderBy('id', 'ASC');
+                foreach (($lock ? $childQuery->lockForUpdate() : $childQuery)->getArray() as $child) {
+                    $children[(int) $child['field_id']][] = $child;
+                }
+            }
+            $rowIds = $includeLayout ? array_values(array_unique(array_map(
+                static fn(array $field): int => (int) $field['row_id'],
+                array_filter($fields, static fn(array $field): bool => $field['row_id'] !== null),
+            ))) : [];
+            if ($rowIds !== []) {
+                $rowQuery = $this->database->table('cms_content_layout_row')->whereIn('id', $rowIds);
+                foreach (($lock ? $rowQuery->lockForUpdate() : $rowQuery)->getArray() as $row) {
+                    $layoutRows[(int) $row['id']] = $row;
+                }
+                $tabIds = array_values(array_unique(array_map(
+                    static fn(array $row): int => (int) $row['tab_id'],
+                    array_filter($layoutRows, static fn(array $row): bool => $row['tab_id'] !== null),
+                )));
+                if ($tabIds !== []) {
+                    $tabQuery = $this->database->table('cms_content_layout_tab')->whereIn('id', $tabIds);
+                    foreach (($lock ? $tabQuery->lockForUpdate() : $tabQuery)->getArray() as $tab) {
+                        $layoutTabs[(int) $tab['id']] = $tab;
+                    }
+                }
             }
         }
         foreach ($fields as &$field) {
             $field['options'] = $options[(int) $field['id']] ?? [];
             $field['children'] = $children[(int) $field['id']] ?? [];
+            $row = $field['row_id'] === null ? null : ($layoutRows[(int) $field['row_id']] ?? null);
+            $tab = $row === null || $row['tab_id'] === null ? null : ($layoutTabs[(int) $row['tab_id']] ?? null);
+            $field['layout_tab_id'] = $tab === null ? null : (int) $tab['id'];
+            $field['layout_tab_name'] = $tab === null ? null : (string) $tab['name'];
+            $field['layout_tab_sort_order'] = $tab === null ? null : (int) $tab['sort_order'];
         }
         unset($field);
 
@@ -203,9 +349,28 @@ final class DefinitionModel
     /**
      * @return list<array<string,mixed>>
      */
-    public function rows(int $typeId): array
+    public function rows(int $typeId, bool $lock = false): array
     {
-        return $this->database->table('cms_content_layout_row')->where('type_id', $typeId)->orderBy('sort_order', 'ASC')->getArray();
+        $query = $this->database->table('cms_content_layout_row')
+            ->where('type_id', $typeId)
+            ->orderBy('sort_order', 'ASC');
+
+        return ($lock ? $query->lockForUpdate() : $query)->getArray();
+    }
+
+    /**
+     * Returns organizational layout tabs in display order
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function tabs(int $typeId, bool $lock = false): array
+    {
+        $query = $this->database->table('cms_content_layout_tab')
+            ->where('type_id', $typeId)
+            ->orderBy('sort_order', 'ASC')
+            ->orderBy('id', 'ASC');
+
+        return ($lock ? $query->lockForUpdate() : $query)->getArray();
     }
 
     /**
@@ -285,16 +450,70 @@ final class DefinitionModel
         }
     }
 
-    public function saveRow(int $typeId, ?int $id, int $position): int
+    public function saveTab(int $typeId, ?int $id, string $name, int $position): int
     {
+        $values = ['name' => $name, 'sort_order' => $position];
         if ($id !== null) {
-            $this->database->table('cms_content_layout_row')->where('id', $id)->where('type_id', $typeId)->set(['sort_order' => $position])->update();
+            $this->database->table('cms_content_layout_tab')
+                ->where('id', $id)
+                ->where('type_id', $typeId)
+                ->set($values)
+                ->update();
+            $this->clearFieldCatalog();
 
             return $id;
         }
-        $this->database->table('cms_content_layout_row')->insert(['type_id' => $typeId, 'sort_order' => $position]);
+        $this->database->table('cms_content_layout_tab')->insert($values + ['type_id' => $typeId]);
+        $this->clearFieldCatalog();
 
         return (int) $this->database->lastInsertId();
+    }
+
+    public function saveRow(int $typeId, ?int $id, int $position, ?int $tabId = null): int
+    {
+        $values = ['sort_order' => $position, 'tab_id' => $tabId];
+        if ($id !== null) {
+            $this->database->table('cms_content_layout_row')
+                ->where('id', $id)
+                ->where('type_id', $typeId)
+                ->set($values)
+                ->update();
+            $this->clearFieldCatalog();
+
+            return $id;
+        }
+        $this->database->table('cms_content_layout_row')->insert($values + ['type_id' => $typeId]);
+        $this->clearFieldCatalog();
+
+        return (int) $this->database->lastInsertId();
+    }
+
+    /**
+     * Removes layout rows omitted from the complete submitted definition
+     *
+     * @param list<int> $rowIds
+     */
+    public function deleteRowsExcept(int $typeId, array $rowIds): void
+    {
+        $this->database->table('cms_content_layout_row')
+            ->where('type_id', $typeId)
+            ->whereNotIn('id', $rowIds)
+            ->delete();
+        $this->clearFieldCatalog();
+    }
+
+    /**
+     * Removes layout tabs omitted from the complete submitted definition
+     *
+     * @param list<int> $tabIds
+     */
+    public function deleteTabsExcept(int $typeId, array $tabIds): void
+    {
+        $this->database->table('cms_content_layout_tab')
+            ->where('type_id', $typeId)
+            ->whereNotIn('id', $tabIds)
+            ->delete();
+        $this->clearFieldCatalog();
     }
 
     /**
@@ -319,10 +538,11 @@ final class DefinitionModel
      * Missing options are archived to preserve existing value references.
      *
      * @param list<array{code:string,name:string}> $options
+     * @param list<array<string,mixed>>|null $existingOptions
      */
-    public function saveOptions(int $fieldId, array $options): void
+    public function saveOptions(int $fieldId, array $options, ?array $existingOptions = null): void
     {
-        $existing = array_column($this->options($fieldId), null, 'code');
+        $existing = array_column($existingOptions ?? $this->options($fieldId), null, 'code');
         $now = date('Y-m-d H:i:s');
         $this->database->table('cms_content_field_option')->where('field_id', $fieldId)->where('archived_at', null)->set(['archived_at' => $now, 'updated_at' => $now])->update();
         foreach ($options as $position => $option) {
@@ -340,10 +560,11 @@ final class DefinitionModel
      * Synchronizes child definitions without deleting historical values
      *
      * @param list<array{id:int|null,code:string,name:string,kind:string,required:int,localized:int,row_id?:int|null,span?:int}> $children
+     * @param list<array<string,mixed>>|null $existingChildren
      */
-    public function saveRepeaterFields(int $fieldId, array $children): void
+    public function saveRepeaterFields(int $fieldId, array $children, ?array $existingChildren = null): void
     {
-        $existing = array_column($this->repeaterFields($fieldId), null, 'id');
+        $existing = array_column($existingChildren ?? $this->repeaterFields($fieldId), null, 'id');
         $now = date('Y-m-d H:i:s');
         $this->database->table('cms_content_repeater_field')
             ->where('field_id', $fieldId)
@@ -403,52 +624,109 @@ final class DefinitionModel
     }
 
     /**
-     * Reports whether a child definition has any stored values
+     * Loads field usage required by definition change validation in bounded queries
+     *
+     * @param list<int> $valueFieldIds
+     * @param list<int> $relationFieldIds
+     * @param list<int> $multipleRelationFieldIds
+     * @param list<int> $repeaterFieldIds
+     * @return array{
+     *     values: array<int,true>,
+     *     relations: array<int,true>,
+     *     multiple_relations: array<int,true>,
+     *     repeater_values: array<int,true>
+     * }
      */
-    public function repeaterFieldHasValues(int $childFieldId): bool
-    {
-        foreach (['cms_content_repeater_item_value', 'cms_content_repeater_item_translation_value'] as $table) {
-            if ($this->database->table($table)->where('child_field_id', $childFieldId)->exists()) {
-                return true;
+    public function fieldUsage(
+        array $valueFieldIds,
+        array $relationFieldIds,
+        array $multipleRelationFieldIds,
+        array $repeaterFieldIds,
+    ): array {
+        $usage = [
+            'values' => [],
+            'relations' => [],
+            'multiple_relations' => [],
+            'repeater_values' => [],
+        ];
+
+        $valueFieldIds = array_values(array_unique($valueFieldIds));
+        if ($valueFieldIds !== []) {
+            foreach (['cms_content_record_value', 'cms_content_record_translation_value'] as $table) {
+                foreach ($this->database->table($table)
+                    ->selectRaw('DISTINCT field_id')
+                    ->whereIn('field_id', $valueFieldIds)
+                    ->getArray() as $row) {
+                    $usage['values'][(int) $row['field_id']] = true;
+                }
             }
         }
 
-        return false;
-    }
-
-    public function fieldHasValues(int $fieldId): bool
-    {
-        if (!$this->database->tableExists('cms_content_record_value')) {
-            return false;
-        }
-        foreach (['cms_content_record_value', 'cms_content_record_translation_value'] as $table) {
-            if ($this->database->table($table)->where('field_id', $fieldId)->exists()) {
-                return true;
+        $relationFieldIds = array_values(array_unique($relationFieldIds));
+        $multipleRelationFieldIds = array_values(array_unique($multipleRelationFieldIds));
+        if ($relationFieldIds !== []) {
+            foreach ($this->database->table('cms_content_record_relation')
+                ->selectRaw('DISTINCT field_id')
+                ->whereIn('field_id', $relationFieldIds)
+                ->getArray() as $row) {
+                $usage['relations'][(int) $row['field_id']] = true;
             }
         }
-        return false;
-    }
 
-    /**
-     * Checks whether any stored link uses the field
-     */
-    public function fieldHasRelationValues(int $fieldId): bool
-    {
-        return $this->database->tableExists('cms_content_record_relation')
-            && $this->database->table('cms_content_record_relation')->where('field_id', $fieldId)->exists();
-    }
-
-    /**
-     * Checks whether reducing the relation to one target would lose links
-     */
-    public function fieldHasMultipleRelations(int $fieldId): bool
-    {
-        if (!$this->database->tableExists('cms_content_record_relation')) {
-            return false;
+        if ($multipleRelationFieldIds !== []) {
+            $placeholders = implode(', ', array_fill(0, count($multipleRelationFieldIds), '?'));
+            $sql = 'SELECT DISTINCT relation_a.field_id'
+                . ' FROM cms_content_record_relation relation_a'
+                . ' INNER JOIN cms_content_record_relation relation_b'
+                . ' ON relation_b.field_id = relation_a.field_id'
+                . ' AND relation_b.source_record_id = relation_a.source_record_id'
+                . ' AND relation_b.id > relation_a.id'
+                . ' WHERE relation_a.field_id IN (' . $placeholders . ')';
+            $rows = $this->database->select(
+                sql: $sql,
+                bindings: $multipleRelationFieldIds,
+            );
+            foreach ($rows as $row) {
+                $usage['multiple_relations'][(int) $row['field_id']] = true;
+            }
         }
-        return $this->database->select(
-            'SELECT source_record_id FROM cms_content_record_relation WHERE field_id = ? GROUP BY source_record_id HAVING COUNT(*) > 1 LIMIT 1',
-            [$fieldId],
-        ) !== [];
+
+        $repeaterFieldIds = array_values(array_unique($repeaterFieldIds));
+        if ($repeaterFieldIds !== []) {
+            foreach (['cms_content_repeater_item_value', 'cms_content_repeater_item_translation_value'] as $table) {
+                foreach ($this->database->table($table)
+                    ->selectRaw('DISTINCT child_field_id')
+                    ->whereIn('child_field_id', $repeaterFieldIds)
+                    ->getArray() as $row) {
+                    $usage['repeater_values'][(int) $row['child_field_id']] = true;
+                }
+            }
+        }
+
+        return $usage;
+    }
+
+    /**
+     * Returns Content Types indexed by their identifiers
+     *
+     * @param list<int> $typeIds
+     * @return array<int,array<string,mixed>>
+     */
+    public function typesByIds(array $typeIds, bool $lock = false): array
+    {
+        $typeIds = array_values(array_unique($typeIds));
+        if ($typeIds === []) {
+            return [];
+        }
+
+        $query = $this->database->table('cms_content_type')
+            ->whereIn('id', $typeIds)
+            ->orderBy('id', 'ASC');
+
+        return array_column(
+            ($lock ? $query->lockForUpdate() : $query)->getArray(),
+            null,
+            'id',
+        );
     }
 }

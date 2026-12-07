@@ -78,10 +78,16 @@ final readonly class ContentTypesModulePageProvider implements ModuleIndexPagePr
     {
         /** @var array<string,mixed> $type */
         $type = $editor->data()['type'];
+        $renderContext = new AdminEditorRenderContext(
+            values: $type,
+            oldInput: $input,
+            errors: $errors,
+            mode: isset($type['id']) ? 'edit' : 'create',
+        );
 
         return new ModulePage('content-types::editor', $this->translator->get('content-types.editor.title'), [
-            'adminEditor' => $this->definitions->create($type),
-            'adminEditorContext' => new AdminEditorRenderContext(values: $type, oldInput: $input, errors: $errors, mode: isset($type['id']) ? 'edit' : 'create'),
+            'adminEditor' => $this->definitions->create($type, $renderContext),
+            'adminEditorContext' => $renderContext,
             'locale' => $locale,
         ]);
     }

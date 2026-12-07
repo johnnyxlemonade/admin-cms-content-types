@@ -34,6 +34,7 @@ use Lemonade\Cms\ContentTypes\Field\Types\RichTextFieldType;
 use Lemonade\Cms\ContentTypes\Field\Types\SelectFieldType;
 use Lemonade\Cms\ContentTypes\Field\Types\TextareaFieldType;
 use Lemonade\Cms\ContentTypes\Field\Types\TextFieldType;
+use Lemonade\Cms\ContentTypes\Field\UniqueValueIdentity;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
 use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
@@ -80,12 +81,12 @@ final readonly class CmsContentTypesServiceFactory
 
             $load = static function () use ($container): array {
                 $database = $container->get(Database::class);
-                $fieldTypes = $container->get(FieldTypeRegistry::class);
-                $modules = (new RecordModel($database, $fieldTypes))->modules();
+                $definitions = new DefinitionModel(database: $database);
+                $modules = $definitions->modules();
 
                 return [
                     'modules' => $modules,
-                    'fields' => (new DefinitionModel($database))->fieldsForTypes(array_map(
+                    'fields' => $definitions->fieldsForTypes(array_map(
                         static fn($module): int => $module->id(),
                         $modules,
                     )),
@@ -106,20 +107,20 @@ final readonly class CmsContentTypesServiceFactory
     public function makeDefinitionModel(ContainerInterface $container): DefinitionModel
     {
         return new DefinitionModel(
-            $container->get(Database::class),
+            database: $container->get(Database::class),
             snapshot: $container->get(ContentTypeBootstrapSnapshot::class),
         );
     }
 
     /**
-     * Seeds record reads from the shared runtime module catalog
+     * Creates record persistence with the shared unique value identity
      */
     public function makeRecordModel(ContainerInterface $container): RecordModel
     {
         return new RecordModel(
-            $container->get(Database::class),
-            $container->get(FieldTypeRegistry::class),
-            snapshot: $container->get(ContentTypeBootstrapSnapshot::class),
+            database: $container->get(Database::class),
+            types: $container->get(FieldTypeRegistry::class),
+            uniqueValues: $container->get(UniqueValueIdentity::class),
         );
     }
 

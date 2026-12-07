@@ -247,7 +247,7 @@ final class RecordMediaIntegrationTest extends TestCase
                 ],
                 (int) $this->row($definitions->type($typeId))['revision'],
             );
-            $currentModule = (new RecordModel($database, $fieldTypes))->modules()[0];
+            $currentModule = (new DefinitionModel($database))->modules()[0];
             $usages = new AdminFileUsageRegistry();
             $usages->registerCapabilities($currentModule->code(), $currentModule->fileCapabilities());
 

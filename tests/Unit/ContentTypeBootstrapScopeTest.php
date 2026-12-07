@@ -21,7 +21,6 @@ use Lemonade\Admin\Module\AdminModuleRegistry;
 use Lemonade\Admin\Routing\AdminModuleRouteRegistrar;
 use Lemonade\Cms\ContentTypes\CmsContentTypesServiceProvider;
 use Lemonade\Cms\ContentTypes\Models\DefinitionModel;
-use Lemonade\Cms\ContentTypes\Models\RecordModel;
 use Lemonade\Cms\ContentTypes\Record\ContentTypeBootstrapSnapshot;
 use Lemonade\Framework\Container\Container;
 use Lemonade\Framework\Container\ScopeKind;
@@ -57,7 +56,15 @@ final class ContentTypeBootstrapScopeTest extends TestCase
             if (str_contains($sql, 'FROM cms_content_type ')) {
                 $rows = [['id' => $typeId, 'name' => 'Type ' . $typeId, 'code' => 'type_' . $typeId, 'enabled' => 1, 'deleted_at' => null, 'description' => null]];
             } elseif (str_contains($sql, 'FROM cms_content_field ')) {
-                $rows = [['id' => $typeId, 'type_id' => $typeId, 'name' => 'Field ' . $typeId, 'code' => 'text', 'kind' => 'text', 'archived_at' => null]];
+                $rows = [[
+                    'id' => $typeId,
+                    'type_id' => $typeId,
+                    'name' => 'Field ' . $typeId,
+                    'code' => 'text',
+                    'kind' => 'text',
+                    'row_id' => null,
+                    'archived_at' => null,
+                ]];
             }
             $result = self::createStub(DatabaseResultInterface::class);
             $result->method('result_array')->willReturn($rows);
@@ -87,9 +94,9 @@ final class ContentTypeBootstrapScopeTest extends TestCase
         self::assertSame([], $modules->registeredWithoutLoading());
         $router->match($request->withUri($request->getUri()->withPath('/admin/content/type-type-1')));
         $firstSnapshot = $first->get(ContentTypeBootstrapSnapshot::class);
-        self::assertSame($firstSnapshot->modules(), $first->get(RecordModel::class)->modules());
+        self::assertSame($firstSnapshot->modules(), $first->get(DefinitionModel::class)->modules());
         self::assertSame($firstSnapshot->fields()[1], $first->get(DefinitionModel::class)->fields(1));
-        self::assertCount(5, $queries);
+        self::assertCount(3, $queries);
         self::assertNotNull($first->get(PermissionCatalogRegistry::class)->definition('cms.type_1.view'));
         self::assertTrue($first->get(EditorRegistry::class)->has('cms.type_1'));
         $first->close();
@@ -100,16 +107,16 @@ final class ContentTypeBootstrapScopeTest extends TestCase
         self::assertNotSame($modules, $secondModules);
         self::assertNotSame($firstSnapshot, $second->get(ContentTypeBootstrapSnapshot::class));
         // A public model may read the snapshot before any Admin contribution is needed.
-        self::assertSame(2, $second->get(RecordModel::class)->modules()[0]->id());
+        self::assertSame(2, $second->get(DefinitionModel::class)->modules()[0]->id());
         self::assertSame('Field 2', $second->get(DefinitionModel::class)->fields(2)[0]['name']);
         self::assertSame([], $secondModules->registeredWithoutLoading());
-        self::assertCount(10, $queries);
+        self::assertCount(6, $queries);
         self::assertTrue($secondModules->has('cms.type_2'));
         self::assertFalse($secondModules->has('cms.type_1'));
         self::assertNull($second->get(PermissionCatalogRegistry::class)->definition('cms.type_1.view'));
         self::assertTrue($second->get(EditorRegistry::class)->has('cms.type_2'));
         self::assertFalse($second->get(EditorRegistry::class)->has('cms.type_1'));
-        self::assertCount(10, $queries);
+        self::assertCount(6, $queries);
         self::assertSame([], $root->get(AdminModuleRegistry::class)->registeredWithoutLoading());
         $second->close();
     }
