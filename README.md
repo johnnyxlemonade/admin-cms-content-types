@@ -20,12 +20,12 @@ the standard editor and DataGrid. The host renders published content.
 ## Requirements
 
 - PHP 8.3 or newer, tested on PHP 8.3–8.6.
-- Lemonade Framework, Admin Platform and CMS Core `^1.0`.
+- Lemonade Framework `^1.0`, Admin Platform `^1.2` and CMS Core `^1.1`.
 
 ## Installation
 
 ```bash
-composer require johnnyxlemonade/admin-cms-content-types:^1.0
+composer require johnnyxlemonade/admin-cms-content-types:^1.2
 ```
 
 Composer discovers the module automatically. Run the host's migrations,
