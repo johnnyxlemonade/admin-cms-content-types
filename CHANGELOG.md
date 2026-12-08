@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.1 - 2026-12-08
+
+### Changed
+
+- Shortened layout-tab action labels in Czech and English.
+
 ## 1.2.0 - 2026-12-07
 
 ### Added
