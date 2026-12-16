@@ -120,6 +120,7 @@ final class RecordMediaIntegrationTest extends TestCase
                     $fileId,
                     'custom-asset',
                     'custom-version',
+                    'images/test/custom.png',
                     new ImageOriginalMetadata('custom.png', ImageFormat::Png, 10, 1, 1),
                 );
             }
@@ -187,12 +188,14 @@ final class RecordMediaIntegrationTest extends TestCase
             $thumbnailId,
             'first-asset',
             'first-version',
+            'images/test/first.png',
             new ImageOriginalMetadata('first.png', ImageFormat::Png, 10, 1, 1),
         );
         $files->updateImageSource(
             $thumbnailId,
             'second-asset',
             'second-version',
+            'images/test/second.png',
             new ImageOriginalMetadata('second.png', ImageFormat::Png, 12, 2, 2),
         );
 
@@ -207,12 +210,14 @@ final class RecordMediaIntegrationTest extends TestCase
             $galleryIds[0],
             'gallery-first',
             'first-version',
+            'images/test/gallery-first.png',
             new ImageOriginalMetadata('first.png', ImageFormat::Png, 10, 1, 1),
         );
         $files->updateImageSource(
             $galleryIds[1],
             'gallery-second',
             'second-version',
+            'images/test/gallery-second.png',
             new ImageOriginalMetadata('second.png', ImageFormat::Png, 10, 1, 1),
         );
         $attachmentIds = [
@@ -321,15 +326,16 @@ final class RecordMediaIntegrationTest extends TestCase
             'row_id' => $rowId,
         ]);
         $customId = $files->createIdentity($module->code(), $id, 'field_' . $fieldId, 'image');
-        $files->updateImageSource($customId, 'custom-asset', 'v1', new ImageOriginalMetadata('custom.png', ImageFormat::Png, 10, 1, 1));
+        $files->updateImageSource($customId, 'custom-asset', 'v1', 'images/test/custom.png', new ImageOriginalMetadata('custom.png', ImageFormat::Png, 10, 1, 1));
         $files->createIdentity($module->code(), $id, 'field_' . $galleryFieldId, 'image');
         $galleryId = $files->createIdentity($module->code(), $id, 'gallery', 'image');
-        $files->updateImageSource($galleryId, 'gallery-asset', 'v1', new ImageOriginalMetadata('gallery.png', ImageFormat::Png, 10, 1, 1));
+        $files->updateImageSource($galleryId, 'gallery-asset', 'v1', 'images/test/gallery.png', new ImageOriginalMetadata('gallery.png', ImageFormat::Png, 10, 1, 1));
         $secondGalleryId = $files->createIdentity($module->code(), $id, 'gallery', 'image');
         $files->updateImageSource(
             $secondGalleryId,
             'second-gallery-asset',
             'v1',
+            'images/test/second-gallery.png',
             new ImageOriginalMetadata('second.png', ImageFormat::Png, 10, 1, 1),
         );
         $attachmentId = $files->createFile($module->code(), $id, 'attachment', 'one.pdf', 'pdf', 'application/pdf', 10, 'test/one.pdf');
@@ -348,6 +354,7 @@ final class RecordMediaIntegrationTest extends TestCase
             $removedThumbnailId,
             'removed-thumbnail-asset',
             'v1',
+            'images/test/removed-thumbnail.png',
             new ImageOriginalMetadata('removed.png', ImageFormat::Png, 10, 1, 1),
         );
         $files->remove($removedAttachmentId);
@@ -376,7 +383,7 @@ final class RecordMediaIntegrationTest extends TestCase
         self::assertSame([], $record->getFieldFiles('media_gallery'));
 
         $thumbnailId = $files->createIdentity($module->code(), $id, 'thumbnail', 'image');
-        $files->updateImageSource($thumbnailId, 'replacement', 'v2', new ImageOriginalMetadata('thumbnail.png', ImageFormat::Png, 12, 2, 2));
+        $files->updateImageSource($thumbnailId, 'replacement', 'v2', 'images/test/thumbnail.png', new ImageOriginalMetadata('thumbnail.png', ImageFormat::Png, 12, 2, 2));
 
         $reader = $this->getEnvironment()->createPublicReader();
         $card = $reader->items('integration', $locale, new PublishedRecordProjection([], thumbnail: true))[0];
