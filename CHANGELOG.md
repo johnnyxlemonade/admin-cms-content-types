@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.0 - 2026-12-16
+
+### Compatibility
+
+- Updated first-party Lemonade dependencies to `^2.0` for the coordinated ecosystem release.
+- Aligned media integration fixtures with the unified original-storage contract.
+
 ## 1.2.1 - 2026-12-08
 
 ### Changed
