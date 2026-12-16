@@ -1,6 +1,6 @@
 {
   "name": "johnnyxlemonade/admin-cms-content-types",
-  "description": "Content type definitions for Lemonade CMS administration.",
+  "description": "Dynamic content type definitions, records, fields and media integration for Lemonade CMS administration.",
   "type": "library",
   "license": "Apache-2.0",
   "authors": [
