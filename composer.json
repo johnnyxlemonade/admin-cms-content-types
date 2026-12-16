@@ -3,6 +3,23 @@
   "description": "Content type definitions for Lemonade CMS administration.",
   "type": "library",
   "license": "Apache-2.0",
+  "authors": [
+    {
+      "name": "Johnny X. Lemonade",
+      "homepage": "https://github.com/johnnyxlemonade",
+      "role": "Maintainer"
+    },
+    {
+      "name": "Honza Mudrak",
+      "email": "honzamudrak@gmail.com",
+      "role": "Developer"
+    }
+  ],
+  "support": {
+    "email": "honzamudrak@gmail.com",
+    "issues": "https://github.com/johnnyxlemonade/admin-cms-content-types/issues",
+    "source": "https://github.com/johnnyxlemonade/admin-cms-content-types"
+  },
   "require": {
     "php": ">=8.3",
     "johnnyxlemonade/cms-core": "^2.0",
